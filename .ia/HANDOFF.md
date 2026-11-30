@@ -1,6 +1,18 @@
 # Current Handoff
 
 ## Updated
+2026-11-30 — **Marketplace LIGADO em produção** (autorização do dono): PR
+#170 incorporado (`b201830`), migration 126 aplicada (20:26 UTC, 0 lojas),
+`MARKETPLACE_ATIVO=1` no serviço `mostrai` do Northflank (30 chaves; só essa
+mudou; `TRIMUNDI_ATIVA=0` mantida). Conferido só com leitura:
+`/marketplace/api/estado` → `{ativo:true}`, páginas e API públicas, 401 da
+dona sem sessão, `/admin/*` atrás do Cloudflare Access. Para desligar:
+remover a variável (ou pôr `0`) no Northflank — o router se retira e o
+site volta ao estado anterior; nada se apaga. Achado ao ligar: o HTML do
+Marketplace saía sem `no-transform` (decisão D6) e a borda injetava o beacon
+da Cloudflare — corrigido no PR seguinte. Planos de loja: nenhum criado; o
+Admin cria antes da primeira aprovação no contrato.
+
 2026-11-30 — **Marketplace: o funil completo** (pedido do dono), branch
 `claude/beautiful-faraday-cjq1nt-marketplace-funil` (sobre a `main` com os
 PRs #168 e #169 incorporados, `818f77b`). Migration 126 (só colunas e regras

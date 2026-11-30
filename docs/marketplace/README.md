@@ -297,8 +297,9 @@ Cada mudança fica em `lojas_eventos` (`loja_aprovada`,
 
 ## Decisões do dono ainda abertas
 
-1. ~~Ligar `MARKETPLACE_ATIVO=1` em produção~~ — autorizado pelo dono em
-   30/11/2026, junto do funil (ver `.ia/HANDOFF.md` para o estado).
+1. ~~Ligar `MARKETPLACE_ATIVO=1` em produção~~ — **ligado em 30/11/2026**
+   com autorização do dono, depois do funil (PR #170). Desligar = tirar a
+   variável no Northflank; nada se apaga.
 2. Cobrar o plano de loja pelo San Checkout (assinatura de contratante próprio).
 3. Modo Completo (tela de loja no player): só depois da Etapa 2.
 4. V2 do San Checkout para a venda ao comprador (e, com ela, a cobrança da
