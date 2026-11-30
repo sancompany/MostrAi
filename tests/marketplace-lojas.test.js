@@ -252,7 +252,7 @@ test('renovação: só depois de vencer (a vencida vira encerrada); cancelar tir
 });
 
 test('suspensão da loja e conta suspensa/excluída tiram da vitrine; reativar devolve', async () => {
-  const { loja, conta, assinatura } = await lojaAtiva({ inicio: '2030-03-01' });
+  const { loja, conta } = await lojaAtiva({ inicio: '2030-03-01' });
   assert.strictEqual(await naVitrine(loja.slug, '2030-03-10'), true);
   await lojas.mudarStatus(loja.id, 'suspensa', 'denúncia em análise', ADMIN);
   assert.strictEqual(await naVitrine(loja.slug, '2030-03-10'), false);
@@ -312,7 +312,7 @@ test('catálogo: só espaço publicado de loja visível; filtros por cidade e ti
 });
 
 test('contato: só loja visível e espaço publicado dela; fica com a loja', async () => {
-  const { loja, assinatura } = await lojaAtiva({ inicio: '2030-03-01' });
+  const { loja } = await lojaAtiva({ inicio: '2030-03-01' });
   await espacoPublicado(loja.id, { slug: 'painel-1', nome: 'Painel 1', tipo: 'painel_led', cidade: 'Matão', uf: 'SP' });
   await lojas.criarEspaco(loja.id, { slug: 'oculto', nome: 'Oculto', tipo: 'totem', cidade: 'Matão', uf: 'SP' }, ADMIN);
   const dados = {
@@ -338,7 +338,7 @@ test('contato: só loja visível e espaço publicado dela; fica com a loja', asy
 });
 
 test('LGPD: a exportação da titular traz a loja, o contrato com pagamentos e os espaços — não os contatos de terceiros', async () => {
-  const { conta, loja, assinatura } = await lojaAtiva({ inicio: '2030-03-01' });
+  const { conta, loja } = await lojaAtiva({ inicio: '2030-03-01' });
   await espacoPublicado(loja.id, { slug: 'e1', nome: 'Espaço 1', tipo: 'totem', cidade: 'Matão', uf: 'SP' });
   await lojas.registrarContato(
     loja.slug,
