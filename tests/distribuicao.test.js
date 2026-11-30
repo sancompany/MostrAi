@@ -1011,7 +1011,13 @@ test('30c. T12: uma tela sem vaga não esconde outra tela muda na mesma hora', a
   const { ponto, midia } = await midiaAntiga({ horario: HORARIO_24H, frequencia: 2 });
   const t = (h) => horaCheia(AGORA.getTime() - h * HORA);
   const outra = await dispositivosRepo.criar(ponto.pontoId, {});
-  await pool.query(`UPDATE dispositivos SET primeiro_sinal_em = now() - interval '60 days' WHERE id = $1`, [outra.id]);
+  // Relógio do teste (AGORA), não o do banco: com `now() - 60 dias` o sinal
+  // da tela 2 passou a cair DEPOIS de AGORA a partir de 27/11/2026, a tela
+  // "ainda não tinha sido instalada" e o silêncio dela deixou de contar.
+  await pool.query('UPDATE dispositivos SET primeiro_sinal_em = $2 WHERE id = $1', [
+    outra.id,
+    new Date(AGORA.getTime() - 60 * 24 * HORA),
+  ]);
   await hora(midia.id, ponto.telaId, ponto.pontoId, t(30), 2, 2);
   // A tela 1 pediu a playlist toda hora e a agenda não deu vaga; a tela 2
   // nunca pediu (desligada ou sem rede): continua devendo.
