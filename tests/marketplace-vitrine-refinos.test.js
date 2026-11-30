@@ -713,7 +713,7 @@ test('página /loja/<slug>/<espaco>: título e meta escapados, sem nada inline; 
     ]);
     const p = await app.pagina(`/loja/${a.slug}/painel-x`);
     assert.strictEqual(p.status, 200);
-    assert.strictEqual(p.cache, 'no-store');
+    assert.strictEqual(p.cache, 'no-store, no-transform', 'a borda não injeta script (decisão D6)');
     assert.ok(
       p.html.includes('<title>Painel &lt;b&gt;&amp;&lt;/b&gt; &quot;Centro&quot; $&amp; — Centro, Matão/SP ·'),
       p.html.slice(0, 900),

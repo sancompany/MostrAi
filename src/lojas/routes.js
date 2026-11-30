@@ -4,6 +4,7 @@ const express = require('express');
 const multer = require('multer');
 const { operadorDaRequisicao } = require('../lib/operador');
 const { limiteTentativas } = require('../lib/limite-tentativas');
+const { comSemTransformacao } = require('../lib/html-sem-transformacao');
 const repo = require('./repository');
 
 // Marketplace de Lojas. Quatro portas:
@@ -308,7 +309,10 @@ const PAGINAS = path.join(__dirname, 'paginas');
 const lerPagina = (nome) => fs.readFileSync(path.join(PAGINAS, `${nome}.html`), 'utf8');
 const ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const escHtml = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ESCAPES[c]);
-const enviarHtml = (res, html) => res.set('Cache-Control', 'no-store').type('html').send(html);
+// `no-transform` como todo HTML da Mostraí (decisão D6, src/lib/html-sem-transformacao.js):
+// sem ele, a borda da Cloudflare injeta o beacon do Web Analytics, que a CSP
+// recusa (erro de console visto em produção ao ligar o Marketplace, 30/11/2026).
+const enviarHtml = (res, html) => res.set('Cache-Control', comSemTransformacao('no-store')).type('html').send(html);
 // Prévia de link (WhatsApp, Instagram): a primeira imagem completa (https) da
 // lista — a foto do espaço, a logo da loja — ou a marca da Mostraí.
 const IMAGEM_PADRAO = 'https://mostrai.sancocore.com.br/img/logo-mostrai-full.png';

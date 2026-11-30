@@ -831,7 +831,7 @@ test('páginas ligadas: vitrine, página da loja e painel da dona, sem nada inli
 
     const p = await app.pagina(`/loja/${loja.slug}`);
     assert.strictEqual(p.status, 200);
-    assert.strictEqual(p.cache, 'no-store');
+    assert.strictEqual(p.cache, 'no-store, no-transform', 'a borda não injeta script (decisão D6)');
     assert.ok(p.html.includes('<title>Telas &lt;b&gt;&amp;&lt;/b&gt; &quot;Cia&quot; — Matão/SP · Marketplace'));
     assert.ok(p.html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
     assert.ok(!p.html.includes('<script>alert'));
