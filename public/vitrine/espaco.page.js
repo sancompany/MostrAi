@@ -30,6 +30,13 @@
     $('espacoAcoes').innerHTML =
       `${V.linkDoMapa(e)}<a class="btn primary mini" href="#secaoContato">Tenho interesse</a>`;
     $('espacoDescricao').textContent = e.descricao || 'A loja ainda não escreveu uma descrição para este espaço.';
+    $('notaInicial').hidden = !e.novo;
+    V.ligarCompartilhar($('btnCompartilhar'), {
+      titulo: `${e.nome} — ${loja.nome}`,
+      texto: `${e.nome} (${V.TIPOS[e.tipo] || e.tipo}) no Marketplace da Mostraí`,
+      msg: $('msgCompartilhar'),
+    });
+    V.ligarCopiar($('btnCopiarLink'), { msg: $('msgCompartilhar') });
 
     // Formatos: a lista e as opções do pedido. Sem formato cadastrado, o
     // preço de referência do espaço (se houver) vale como único.
@@ -103,6 +110,14 @@
         body: JSON.stringify(dados),
       });
       const corpo = await r.json().catch(() => ({}));
+      if (r.status === 409) {
+        // Envio repetido: o pedido (ou a avaliação) já está com a loja — não é
+        // erro de quem escreveu, então a mensagem é de confirmação.
+        msg.textContent = V.frase(corpo.erro || 'este envio já foi feito');
+        msg.className = 'form-msg ok';
+        form.reset();
+        return;
+      }
       if (!r.ok) throw new Error(corpo.erro || 'não foi possível enviar');
       msg.textContent = okTexto;
       msg.className = 'form-msg ok';
@@ -122,7 +137,7 @@
       ev.currentTarget,
       `${base}/contato`,
       msg,
-      'Pedido enviado! A loja responde no contato que você informou.',
+      'Pedido enviado! A loja recebe agora e responde no e-mail ou WhatsApp que você informou. Não há pagamento por aqui.',
       (dados) => {
         if (!dados.nome?.trim() || !dados.email?.trim() || !dados.mensagem?.trim()) {
           msg.textContent = 'Preencha nome, e-mail e mensagem.';
@@ -149,7 +164,12 @@
           msg.className = 'form-msg err';
           return null;
         }
-        return { nota: Number(dados.nota), autor: dados.autor, comentario: dados.comentario || null };
+        return {
+          nota: Number(dados.nota),
+          autor: dados.autor,
+          comentario: dados.comentario || null,
+          site: dados.site || undefined,
+        };
       },
     );
   });

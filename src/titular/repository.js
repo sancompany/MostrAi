@@ -183,8 +183,9 @@ async function exportarConta(anuncianteId) {
     saldo_de_hospedagem: saldoHospedagem,
     negocios_anunciados: negociosDaConta,
     loja_no_marketplace: lojaDaConta,
-    assinaturas_da_loja: assinaturasDaLoja,
-    espacos_da_loja: espacosDaLoja,
+    // Sem o login de quem operou no Admin (dado interno da Mostraí).
+    assinaturas_da_loja: assinaturasDaLoja.map(({ criado_por: _c, ...a }) => a),
+    espacos_da_loja: espacosDaLoja.map(({ aprovado_por: _a, ...e }) => e),
     formatos_dos_espacos: formatosDosEspacos,
   };
 }

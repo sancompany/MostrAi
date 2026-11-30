@@ -14,6 +14,7 @@
   <meta property="og:title" content="{{TITULO}}">
   <meta property="og:description" content="{{DESCRICAO}}">
   <meta property="og:url" content="https://mostrai.sancocore.com.br/loja/{{SLUG}}">
+  {{OG_IMAGEM}}
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/vitrine/vitrine.css">
   <link rel="canonical" href="https://mostrai.sancocore.com.br/loja/{{SLUG}}">
@@ -33,6 +34,11 @@
             <h1 class="u-fs-220" id="lojaNome">{{TITULO}}</h1>
             <p class="lead u-m-0" id="lojaDescricao"></p>
             <p class="loja-contatos" id="lojaContatos"></p>
+            <div class="espaco-acoes compartilhar-acoes">
+              <button type="button" class="btn ghost mini" id="btnCompartilhar">Compartilhar a loja</button>
+              <button type="button" class="btn ghost mini" id="btnCopiarLink">Copiar link</button>
+            </div>
+            <p class="form-msg" id="msgCompartilhar" role="status" aria-live="polite"></p>
           </div>
         </div>
       </div>
@@ -81,6 +87,7 @@
               <label for="mensagem">Mensagem</label>
               <textarea id="mensagem" name="mensagem" rows="5" maxlength="2000" required></textarea>
             </div>
+            <div class="campo-armadilha" aria-hidden="true"><label for="siteContato">Deixe este campo em branco</label><input id="siteContato" name="site" tabindex="-1" autocomplete="off"></div>
             <button class="btn primary block" type="submit">Enviar pedido de orçamento</button>
             <p class="form-msg" id="msg" role="status" aria-live="polite"></p>
             <p class="u-dim u-fs-78 u-m-0">Seus dados vão só para esta loja e para a Mostraí, e são apagados em até 12 meses. <a href="/politica-de-privacidade.html">Privacidade</a>.</p>

@@ -27,6 +27,12 @@
     ]
       .filter(Boolean)
       .join(' · ');
+    V.ligarCompartilhar($('btnCompartilhar'), {
+      titulo: l.nome,
+      texto: `${l.nome} no Marketplace da Mostraí`,
+      msg: $('msgCompartilhar'),
+    });
+    V.ligarCopiar($('btnCopiarLink'), { msg: $('msgCompartilhar') });
     const espacos = l.espacos || [];
     $('espacos').innerHTML = espacos.length
       ? espacos.map((e) => V.cartao(e)).join('')
@@ -68,6 +74,13 @@
         body: JSON.stringify(dados),
       });
       const corpo = await r.json().catch(() => ({}));
+      if (r.status === 409) {
+        // Pedido repetido: já está com a loja — confirmação, não erro.
+        msg.textContent = V.frase(corpo.erro || 'este pedido já foi enviado');
+        msg.className = 'form-msg ok';
+        form.reset();
+        return;
+      }
       if (!r.ok) throw new Error(corpo.erro || 'não foi possível enviar');
       msg.textContent = 'Pedido enviado! A loja responde no contato que você informou.';
       msg.className = 'form-msg ok';

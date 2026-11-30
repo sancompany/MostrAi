@@ -41,6 +41,7 @@
   const SITUACAO = {
     na_vitrine: ['badge-ok', 'Na vitrine'],
     rascunho: ['badge-neutro', 'Rascunho'],
+    aguardando_pagamento: ['badge-pendente', 'Aguardando pagamento'],
     suspensa: ['badge-err', 'Suspensa'],
     encerrada: ['badge-neutro', 'Encerrada'],
     conta_indisponivel: ['badge-err', 'Conta indisponível'],
@@ -53,7 +54,79 @@
     const [classe, rotulo] = SITUACAO[sit] || ['badge-neutro', sit];
     return `<span class="badge ${classe}">${esc(rotulo)}</span>`;
   };
-  const STATUS_ESPACO = { publicado: 'Publicado', rascunho: 'Rascunho', pausado: 'Pausado', arquivado: 'Arquivado' };
+  const STATUS_ESPACO = {
+    publicado: 'Na vitrine',
+    pendente_aprovacao: 'Em análise',
+    ajuste_solicitado: 'Ajuste solicitado',
+    rascunho: 'Rascunho',
+    pausado: 'Pausado',
+    arquivado: 'Arquivado',
+  };
+  const MODALIDADE = { taxa: 'Por taxa', mensal: 'Contrato mensal', anual: 'Contrato Anual+' };
+  const DISP = {
+    disponivel: 'Disponível',
+    parcialmente_lotado: 'Parcialmente lotado',
+    temporariamente_indisponivel: 'Temporariamente indisponível',
+    indisponivel: 'Indisponível',
+  };
+  const pct = (v) => `${Number(v ?? 0).toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%`;
+
+  // Aprovação comercial (migration 126): a mesma tela para a candidatura e para
+  // a loja criada pela Mostraí. Por taxa → percentual da Mostraí e a loja fica
+  // ativa; mensal/anual → plano da modalidade e a loja espera o pagamento.
+  function aprovarModal(loja, planos, aoConcluir) {
+    const ativos = planos.filter((p) => p.ativo);
+    const opcoesPlano = (mod) =>
+      ativos
+        .filter((p) => p.modalidade === mod)
+        .map(
+          (p) =>
+            `<option value="${esc(p.id)}">${esc(p.nome)} · ${esc(p.prazo_meses)} ${Number(p.prazo_meses) === 1 ? 'mês' : 'meses'} · ${fmt(p.valor_mensal)}/mês</option>`,
+        )
+        .join('');
+    const pedida = loja.modalidade_solicitada || 'taxa';
+    const { dlg, form } = formularioModal({
+      titulo: `Aprovar ${loja.nome}`,
+      botao: 'Aprovar',
+      campos: `
+        ${campo('aprSlug', 'Endereço da loja (/loja/…)', 'name="slug" required maxlength="40" pattern="[a-z0-9-]+"', loja.slug)}
+        <div><label for="aprModalidade">Modalidade${loja.modalidade_solicitada ? ` <span class="u-fw-400">(pedida: ${esc(MODALIDADE[loja.modalidade_solicitada])})</span>` : ''}</label>
+          <select id="aprModalidade" name="modalidade">${Object.entries(MODALIDADE)
+            .map(([v, r]) => `<option value="${v}"${v === pedida ? ' selected' : ''}>${esc(r)}</option>`)
+            .join('')}</select></div>
+        <div data-so="taxa">${campo('aprPct', 'Percentual da Mostraí por venda (%)', 'name="taxa_percentual" inputmode="decimal" placeholder="Ex.: 8"')}
+          <p class="u-dim u-fs-78 u-m-0">Sem mensalidade. Vale para as vendas pela plataforma (San Checkout V2); a tarifa do meio de pagamento de cada pedido é da loja, sem isenção. A loja fica ativa na hora.</p></div>
+        <div data-so="contrato"><label for="aprPlano">Plano de loja</label><select id="aprPlano" name="plano_loja_id"></select>
+          ${campo('aprInicio', 'Início do contrato', 'name="inicio" type="date"', new Date().toISOString().slice(0, 10))}
+          <p class="u-dim u-fs-78 u-m-0">A loja fica em "aguardando pagamento" (fora da vitrine, com o painel só para leitura e a configuração fechada) até você registrar o primeiro pagamento na ficha.</p></div>`,
+      aoEnviar: async (dados) => {
+        if (dados.modalidade === 'taxa') {
+          delete dados.plano_loja_id;
+          delete dados.inicio;
+          if (dados.taxa_percentual) dados.taxa_percentual = String(dados.taxa_percentual).replace(',', '.');
+        } else delete dados.taxa_percentual;
+        const r = await enviar(
+          loja.candidatura_em ? `/admin/lojas/candidaturas/${loja.id}/aprovar` : `/admin/lojas/${loja.id}/aprovar`,
+          'POST',
+          dados,
+        );
+        toast(r.status === 'ativa' ? 'Loja aprovada e ativa.' : 'Loja aprovada — aguardando o pagamento.');
+        await aoConcluir();
+      },
+    });
+    const sel = dlg.querySelector('#aprModalidade');
+    const ajustar = () => {
+      const mod = sel.value;
+      dlg.querySelector('[data-so="taxa"]').hidden = mod !== 'taxa';
+      dlg.querySelector('[data-so="contrato"]').hidden = mod === 'taxa';
+      const planoSel = dlg.querySelector('#aprPlano');
+      planoSel.innerHTML =
+        mod === 'taxa' ? '' : opcoesPlano(mod) || '<option value="">— crie um plano desta modalidade —</option>';
+    };
+    sel.addEventListener('change', ajustar);
+    ajustar();
+    return form;
+  }
 
   // Erro de escrita → mensagem do servidor.
   async function enviar(caminho, metodo, corpo) {
@@ -105,7 +178,7 @@
           <td>${esc([l.cidade, l.uf].filter(Boolean).join('/')) || '<span class="u-dim">—</span>'}</td>
           <td>${selo(l.situacao)}${
             l.candidatura_em && l.status === 'rascunho'
-              ? ' <a class="badge badge-pendente" href="#lojas/candidaturas">Candidatura</a>'
+              ? ` <a class="badge badge-pendente" href="#lojas/candidaturas">Candidatura${l.modalidade_solicitada ? ` · ${esc(MODALIDADE[l.modalidade_solicitada])}` : ''}</a>`
               : l.recusada_em
                 ? ' <span class="badge badge-neutro">Recusada</span>'
                 : ''
@@ -239,12 +312,16 @@
     const recarregar = () => renderFicha(el, lojaId);
 
     const acoesStatus = {
-      rascunho: [['ativa', 'Ativar loja', 'primary']],
+      rascunho: [],
+      aguardando_pagamento: [],
       ativa: [['suspensa', 'Suspender', 'ghost']],
       suspensa: [['ativa', 'Reativar', 'primary']],
       encerrada: [],
     }[l.status];
     const botoesStatus = [
+      l.status === 'rascunho'
+        ? '<button type="button" class="btn primary mini" data-aprovar-loja>Aprovar…</button>'
+        : '',
       ...(acoesStatus || []).map(
         ([s, rotulo, estilo]) =>
           `<button type="button" class="btn ${estilo} mini" data-status="${s}">${rotulo}</button>`,
@@ -254,6 +331,19 @@
         : '',
     ].join('');
 
+    const c = l.condicoes || {};
+    const condicoes = c.modalidade
+      ? `<dl class="lojas-kv">
+          <div><dt>Modalidade</dt><dd>${esc(MODALIDADE[c.modalidade])}${c.modalidade_solicitada && c.modalidade_solicitada !== c.modalidade ? ` <span class="u-dim">(pedida: ${esc(MODALIDADE[c.modalidade_solicitada])})</span>` : ''}</dd></div>
+          <div><dt>Taxa da Mostraí por venda</dt><dd>${c.taxa_percentual === null ? '—' : pct(c.taxa_percentual)} <span class="u-dim">(${c.origem_taxa === 'loja' ? 'definida na loja' : 'do plano'})</span></dd></div>
+          <div><dt>Tarifa do meio de pagamento</dt><dd>por conta da loja${c.isencao_tarifa_gateway ? '' : ' (sem isenção)'}</dd></div>
+        </dl>
+        ${['ativa', 'suspensa', 'aguardando_pagamento'].includes(l.status) ? '<div class="lojas-botoes"><button type="button" class="btn ghost mini" data-condicoes>Alterar condições…</button></div>' : ''}`
+      : `<p class="u-dim">${l.modalidade_solicitada ? `Pediu ${esc(MODALIDADE[l.modalidade_solicitada])}. ` : ''}As condições são definidas na aprovação.</p>`;
+    const avisoPagamento =
+      l.status === 'aguardando_pagamento'
+        ? '<p class="aviso-info">Aprovada no contrato: a loja está fora da vitrine e com a configuração fechada até você registrar o primeiro pagamento (botão abaixo). A dona vê no painel as instruções de pagamento.</p>'
+        : '';
     const contrato = a
       ? `<dl class="lojas-kv">
           <div><dt>Plano</dt><dd>${esc(a.plano_loja_id)} · ${a.modalidade === 'anual' ? 'Anual' : 'Mensal'} · ${esc(a.prazo_meses)} m</dd></div>
@@ -338,8 +428,11 @@
           <button type="button" class="btn ghost mini" data-escolher-arquivo="arqLogoAdmin">Trocar logo</button>
           <input type="file" id="arqLogoAdmin" accept="image/jpeg,image/png,image/webp" hidden></div>
 
+        <h4 class="lojas-titulo">Condições comerciais</h4>
+        ${condicoes}
         <h4 class="lojas-titulo">Contrato com a Mostraí</h4>
-        ${contrato}
+        ${avisoPagamento}
+        ${c.modalidade === 'taxa' && !a ? '<p class="u-dim">Modalidade por taxa: sem contrato nem mensalidade.</p>' : contrato}
         <h4 class="lojas-titulo">Espaços (${espacos.length})</h4>
         ${tabelaEspacos}
         <h4 class="lojas-titulo">Pedidos de orçamento (${l.contatos?.total ?? 0}${l.contatos?.novos ? `, ${l.contatos.novos} novos` : ''})</h4>
@@ -376,6 +469,32 @@
         });
       }),
     );
+
+    el.querySelector('[data-aprovar-loja]')?.addEventListener('click', () => aprovarModal(l, planos, recarregar));
+    el.querySelector('[data-condicoes]')?.addEventListener('click', () => {
+      const { dlg } = formularioModal({
+        titulo: 'Condições comerciais',
+        botao: 'Salvar condições',
+        campos: `<div><label for="cModalidade">Modalidade</label><select id="cModalidade" name="modalidade">${Object.entries(
+          MODALIDADE,
+        )
+          .map(([v, r]) => `<option value="${v}"${v === c.modalidade ? ' selected' : ''}>${esc(r)}</option>`)
+          .join('')}</select></div>
+          ${campo('cPct', 'Percentual da Mostraí por venda (%) — por taxa', 'name="taxa_percentual" inputmode="decimal"', c.modalidade === 'taxa' ? c.taxa_percentual : '')}
+          <p class="u-dim u-fs-78 u-m-0">Para ir ao contrato mensal ou Anual+, crie antes o contrato da modalidade ("Nova assinatura"). Para ir à taxa, informe o percentual; um contrato em curso você cancela à parte. Loja aguardando o primeiro pagamento que vai para a taxa fica ativa na hora.</p>`,
+        aoEnviar: async (dados) => {
+          if (dados.taxa_percentual) dados.taxa_percentual = String(dados.taxa_percentual).replace(',', '.');
+          const r = await enviar(`/admin/lojas/${lojaId}/condicoes`, 'POST', dados);
+          toast(
+            l.status === 'aguardando_pagamento' && r?.loja_status === 'ativa'
+              ? 'Condições salvas — loja ativa (por taxa não há pagamento a esperar).'
+              : 'Condições salvas.',
+          );
+          recarregar();
+        },
+      });
+      return dlg;
+    });
 
     el.querySelector('[data-editar]')?.addEventListener('click', () =>
       formularioModal({
@@ -442,8 +561,12 @@
           <p class="u-dim u-fs-85 u-m-0">O registro não se altera depois. Fora do contrato ou para trás, o servidor recusa.</p>`,
         aoEnviar: async (dados) => {
           if (dados.valor) dados.valor = String(dados.valor).replace(',', '.');
-          await enviar(`/admin/lojas/assinaturas/${a.id}/pagamentos`, 'POST', dados);
-          toast('Pagamento registrado.');
+          const r = await enviar(`/admin/lojas/assinaturas/${a.id}/pagamentos`, 'POST', dados);
+          toast(
+            l.status === 'aguardando_pagamento' && r.loja_status === 'ativa'
+              ? 'Pagamento registrado — a loja foi liberada.'
+              : 'Pagamento registrado.',
+          );
           recarregar();
         },
       }),
@@ -615,7 +738,6 @@
       await window.atualizarFilasLojas?.();
       return renderLojasCandidaturas(el);
     };
-    const ativos = planos.filter((p) => p.ativo);
     if (!cands.length) {
       el.innerHTML = vazio(
         'Nenhuma candidatura na fila',
@@ -634,6 +756,7 @@
             <div><dt>WhatsApp</dt><dd>${esc(c.telefone || '—')}</dd></div>
             <div><dt>E-mail</dt><dd>${esc(c.email || '—')}</dd></div>
             <div><dt>Cidade</dt><dd>${esc([c.cidade, c.uf].filter(Boolean).join('/') || '—')}</dd></div>
+            <div><dt>Modalidade pedida</dt><dd>${esc(MODALIDADE[c.modalidade_solicitada] || 'não informada')}</dd></div>
           </dl>
           ${c.descricao ? `<p class="lojas-candidatura-desc">${esc(c.descricao)}</p>` : ''}
           <p class="u-dim u-m-0">Endereço sugerido: /loja/${esc(c.slug)}</p>
@@ -647,29 +770,7 @@
     el.querySelectorAll('[data-aprovar]').forEach((b) =>
       b.addEventListener('click', () => {
         const c = cands.find((x) => String(x.id) === b.dataset.aprovar);
-        if (!ativos.length) {
-          toast('Cadastre um plano de loja ativo antes (aba Planos de loja).');
-          return;
-        }
-        formularioModal({
-          titulo: `Aprovar ${c.nome}`,
-          botao: 'Aprovar e ativar',
-          campos: `
-            ${campo('aprSlug', 'Endereço da loja (/loja/…)', 'name="slug" required maxlength="40" pattern="[a-z0-9-]+"', c.slug)}
-            <div><label for="aprPlano">Plano de loja</label><select id="aprPlano" name="plano_loja_id" required>${ativos
-              .map(
-                (p) =>
-                  `<option value="${esc(p.id)}">${esc(p.nome)} · ${p.modalidade === 'anual' ? 'Anual+' : 'Mensal'} · ${esc(p.prazo_meses)} ${Number(p.prazo_meses) === 1 ? 'mês' : 'meses'} · ${fmt(p.valor_mensal)}/mês</option>`,
-              )
-              .join('')}</select></div>
-            ${campo('aprInicio', 'Início do contrato', 'name="inicio" type="date"', new Date().toISOString().slice(0, 10))}
-            <p class="u-dim u-fs-78">Aprovar ativa a loja, libera o painel da loja na conta e cria o contrato. O pagamento você registra depois, na ficha.</p>`,
-          aoEnviar: async (dados) => {
-            await enviar(`/admin/lojas/candidaturas/${c.id}/aprovar`, 'POST', dados);
-            toast('Loja aprovada e ativada.');
-            await recarregar();
-          },
-        });
+        aprovarModal(c, planos, recarregar);
       }),
     );
     el.querySelectorAll('[data-recusar]').forEach((b) =>
@@ -683,6 +784,95 @@
           aoEnviar: async (dados) => {
             await enviar(`/admin/lojas/candidaturas/${c.id}/recusar`, 'POST', dados);
             toast('Candidatura recusada.');
+            await recarregar();
+          },
+        });
+      }),
+    );
+  };
+
+  // ------------------------------------------------------------------ espaços pendentes
+  // Curadoria individual (migration 126): cada espaço enviado pela loja passa
+  // por aqui antes da vitrine. O Admin revisa foto, localização, formatos,
+  // benefícios e preço; aprova (vai à vitrine) ou pede ajuste com motivo.
+  window.renderLojasEspacosPendentes = async function renderLojasEspacosPendentes(el) {
+    const lista = await pegar('/admin/lojas/espacos/pendentes');
+    const recarregar = async () => {
+      await window.atualizarFilasLojas?.();
+      return renderLojasEspacosPendentes(el);
+    };
+    if (!lista.length) {
+      el.innerHTML = vazio(
+        'Nenhum espaço esperando aprovação',
+        'Quando uma loja enviar um espaço (novo ou alterado), ele aparece aqui antes de ir para a vitrine.',
+      );
+      return;
+    }
+    const mapa = (e) =>
+      e.latitude !== null && e.latitude !== undefined
+        ? `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${e.latitude},${e.longitude}`)}" target="_blank" rel="noopener">ver no mapa</a>`
+        : '';
+    const preco = (e) =>
+      e.preco === null || e.preco === undefined
+        ? 'sob consulta'
+        : `${fmt(e.preco)} por ${e.periodo_preco === 'mes' ? 'mês' : e.periodo_preco}`;
+    el.innerHTML = `<div class="lojas-candidaturas">${lista
+      .map(
+        (e) => `<article class="card lojas-candidatura lojas-espaco-revisao">
+          <div class="lojas-revisao-grid">
+            <div class="lojas-revisao-foto">${e.foto_url ? `<img src="${esc(e.foto_url)}" alt="Foto enviada de ${esc(e.nome)}">` : '<div class="ponto-foto-placeholder">sem foto</div>'}</div>
+            <div>
+              <div class="lojas-candidatura-topo"><h3 class="u-m-0">${esc(e.nome)}</h3>
+                <span class="u-dim">enviado em ${esc(dia(e.enviado_em))}${e.ultima_aprovacao_em ? ` · <b>reenvio</b> (aprovado antes em ${esc(dia(e.ultima_aprovacao_em))})` : ''}</span></div>
+              <p class="u-m-0"><a href="#lojas/lojas/${e.loja_id}">${esc(e.loja_nome)}</a> · ${esc(TIPOS[e.tipo] || e.tipo)} · ${esc(DISP[e.disponibilidade] || e.disponibilidade)}</p>
+              <dl class="lojas-dados">
+                <div><dt>Endereço</dt><dd>${esc([e.endereco, e.bairro, `${e.cidade}/${e.uf}`].filter(Boolean).join(', '))} ${mapa(e)}</dd></div>
+                <div><dt>Preço de referência</dt><dd>${esc(preco(e))}</dd></div>
+                <div><dt>Medidas · fluxo</dt><dd>${esc(e.medidas || '—')} · ${e.fluxo_estimado_mensal ? `${Number(e.fluxo_estimado_mensal).toLocaleString('pt-BR')}/mês` : '—'}</dd></div>
+              </dl>
+              ${e.descricao ? `<p class="lojas-candidatura-desc">${esc(e.descricao)}</p>` : ''}
+              ${(e.beneficios || []).length ? `<p class="u-m-0"><b>Benefícios:</b> ${e.beneficios.map((b) => esc(b)).join(' · ')}</p>` : ''}
+              ${
+                (e.formatos || []).length
+                  ? `<ul class="lojas-eventos">${e.formatos
+                      .map(
+                        (f) =>
+                          `<li><b>${esc(f.nome)}</b>${f.duracao_segundos ? ` · ${esc(f.duracao_segundos)} s` : ''}${f.frequencia_exibicoes ? ` · ${esc(f.frequencia_exibicoes)}/hora` : ''} · ${f.sob_consulta ? 'sob consulta' : `${fmt(f.preco)} por ${f.periodo === 'mes' ? 'mês' : esc(f.periodo)}`}</li>`,
+                      )
+                      .join('')}</ul>`
+                  : '<p class="u-dim u-m-0">Sem formatos cadastrados.</p>'
+              }
+              <div class="espaco-acoes">
+                <button type="button" class="btn primary mini" data-revisar="${e.id}" data-acao="aprovar">Aprovar — vai para a vitrine</button>
+                <button type="button" class="btn ghost mini" data-revisar="${e.id}" data-acao="ajuste">Pedir ajuste…</button>
+              </div>
+            </div>
+          </div>
+        </article>`,
+      )
+      .join('')}</div>`;
+    el.querySelectorAll('[data-revisar]').forEach((b) =>
+      b.addEventListener('click', async () => {
+        const espacoId = b.dataset.revisar;
+        if (b.dataset.acao === 'aprovar') {
+          b.disabled = true;
+          try {
+            await enviar(`/admin/lojas/espacos/${espacoId}/revisao`, 'POST', { acao: 'aprovar' });
+            toast('Espaço aprovado — já está na vitrine (se a loja estiver ativa e em dia).');
+            await recarregar();
+          } catch (err) {
+            b.disabled = false;
+            toast(err.message, 'err');
+          }
+          return;
+        }
+        formularioModal({
+          titulo: 'Pedir ajuste',
+          botao: 'Devolver para a loja',
+          campos: `<div><label for="rvMotivo">O que precisa mudar (a loja vê)</label><textarea id="rvMotivo" name="motivo" rows="4" maxlength="500" required placeholder="Ex.: a foto não mostra o painel; o preço não bate com o formato"></textarea></div>`,
+          aoEnviar: async (dados) => {
+            await enviar(`/admin/lojas/espacos/${espacoId}/revisao`, 'POST', { acao: 'ajuste', motivo: dados.motivo });
+            toast('Ajuste pedido — a loja vê o motivo no painel.');
             await recarregar();
           },
         });

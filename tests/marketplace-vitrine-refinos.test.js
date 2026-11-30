@@ -57,15 +57,24 @@ const CANDIDATURA = (nome) => ({
   cidade: 'Matão',
   uf: 'SP',
   descricao: 'Painéis no centro',
+  modalidade: 'mensal',
 });
 
-// Loja na vitrine pelo caminho novo: candidatura + aprovação.
+// Loja na vitrine pelo caminho novo: candidatura + aprovação (mensal) + o
+// primeiro pagamento (gate da migration 126).
 async function lojaAprovada(nome = `Painéis ${sufixo()}`) {
   const conta = await novaConta();
   const cand = await lojas.candidatarLoja(conta.id, CANDIDATURA(nome));
   const plano = await novoPlano();
   const ap = await lojas.aprovarCandidatura(cand.id, { plano_loja_id: plano.id, inicio: hojeComercial() }, ADMIN);
+  await lojas.registrarPagamento(ap.assinatura.id, { pago_ate: ap.assinatura.fim, valor: 99, meio: 'pix' }, ADMIN);
   return { conta, lojaId: cand.id, slug: ap.slug, assinatura: ap.assinatura, plano };
+}
+
+// Espaço na vitrine: enviado pela dona e aprovado pelo Admin (curadoria).
+async function publicar(lojaId, dados) {
+  const e = await lojas.criarEspaco(lojaId, dados, ADMIN);
+  return lojas.revisarEspaco(e.id, { acao: 'aprovar' }, ADMIN);
 }
 
 const ESPACO = (slug, extra = {}) => ({
@@ -142,10 +151,10 @@ test('candidatura: loja em rascunho com endereço sugerido, sem o papel "loja"; 
     "SELECT detalhe FROM lojas_eventos WHERE loja_id = $1 AND acao = 'candidatura_recebida'",
     [loja.id],
   );
-  assert.deepStrictEqual(rows[0].detalhe, {});
+  assert.deepStrictEqual(rows[0].detalhe, { modalidade: 'mensal' });
 });
 
-test('aprovação: confirma o endereço, ativa, libera o papel "loja" e cria o contrato — tudo ou nada', async () => {
+test('aprovação: confirma o endereço, libera o papel "loja", cria o contrato e espera o pagamento — tudo ou nada', async () => {
   const conta = await novaConta();
   const cand = await lojas.candidatarLoja(conta.id, CANDIDATURA(`Totens ${sufixo()}`));
   const plano = await novoPlano();
@@ -174,11 +183,13 @@ test('aprovação: confirma o endereço, ativa, libera o papel "loja" e cria o c
     ADMIN,
   );
   assert.strictEqual(ap.slug, novoSlug);
+  assert.strictEqual(ap.status, 'aguardando_pagamento');
   ficha = await lojas.ficha(cand.id);
-  assert.strictEqual(ficha.status, 'ativa');
+  assert.strictEqual(ficha.status, 'aguardando_pagamento');
   assert.strictEqual(ficha.slug, novoSlug);
   assert.strictEqual(ficha.assinatura.plano_loja_id, plano.id);
-  assert.strictEqual(ficha.situacao, 'na_vitrine', 'dentro da tolerância do primeiro pagamento');
+  assert.strictEqual(ficha.situacao, 'aguardando_pagamento', 'sem o primeiro pagamento, fora da vitrine');
+  assert.strictEqual(ficha.condicoes.modalidade, 'mensal');
   const p = await papeis(conta.id);
   assert.ok(p.includes('loja') && p.includes('anunciante'));
   assert.strictEqual(await lojas.lojaDaDona(conta.id), cand.id);
@@ -187,7 +198,7 @@ test('aprovação: confirma o endereço, ativa, libera o papel "loja" e cria o c
   const { rows } = await pool.query('SELECT acao FROM lojas_eventos WHERE loja_id = $1 ORDER BY id', [cand.id]);
   assert.deepStrictEqual(
     rows.map((r) => r.acao),
-    ['candidatura_recebida', 'status', 'assinatura_criada', 'candidatura_aprovada'],
+    ['candidatura_recebida', 'status', 'assinatura_criada', 'loja_aprovada'],
   );
   // Loja criada pelo Admin direto não é candidatura.
   await assert.rejects(
@@ -289,6 +300,8 @@ test('formatos: preço com período ou sob consulta; edição parcial; só no es
   );
 
   // Pedido com formato: só formato do espaço escolhido; o nome fica copiado.
+  // O pedido só sai de espaço na vitrine — aprovado pela curadoria.
+  await lojas.revisarEspaco(e.id, { acao: 'aprovar' }, ADMIN);
   const dados = { nome: 'Cliente', email: 'c@example.com', mensagem: 'Orçamento' };
   await assert.rejects(lojas.registrarContato(a.slug, { ...dados, formato: f2.id }), /escolha o espaço/);
   const fB = await lojas.criarFormato(b.lojaId, eB.id, { nome: 'De outra loja', sob_consulta: true }, ADMIN);
@@ -317,10 +330,9 @@ test('formatos: no máximo 20 por espaço', async () => {
 
 test('benefícios: lista aparada e sem repetição; texto com um por linha; até 12 itens de 2 a 120 caracteres', async () => {
   const a = await lojaAprovada();
-  const e = await lojas.criarEspaco(
+  const e = await publicar(
     a.lojaId,
     ESPACO('led-ben', { beneficios: ['  Estacionamento  ', 'estacionamento', '', 'Relatório mensal'] }),
-    ADMIN,
   );
   assert.deepStrictEqual(e.beneficios, ['Estacionamento', 'Relatório mensal']);
   const e2 = await lojas.atualizarEspaco(a.lojaId, e.id, { beneficios: 'Wi-Fi\nCâmera 24 h\n' }, ADMIN);
@@ -336,7 +348,7 @@ test('benefícios: lista aparada e sem repetição; texto com um por linha; até
 
 test('disponibilidade: os 4 status, independentes da publicação — o espaço segue na vitrine com o selo', async () => {
   const a = await lojaAprovada();
-  const e = await lojas.criarEspaco(a.lojaId, ESPACO('led-disp'), ADMIN);
+  const e = await publicar(a.lojaId, ESPACO('led-disp'));
   assert.deepStrictEqual(lojas.DISPONIBILIDADES, [
     'disponivel',
     'parcialmente_lotado',
@@ -361,7 +373,7 @@ test('disponibilidade: os 4 status, independentes da publicação — o espaço 
 // 4. Avaliações e card enxuto.
 test('avaliações: nota inicial 5,0 · Novo; pendente não conta; aprovada entra na média; recusar recalcula', async () => {
   const a = await lojaAprovada();
-  await lojas.criarEspaco(a.lojaId, ESPACO('led-av'), ADMIN);
+  await publicar(a.lojaId, ESPACO('led-av'));
   const cardDe = async () => (await lojas.vitrine({})).find((c) => c.loja_slug === a.slug);
   let card = await cardDe();
   assert.deepStrictEqual([card.nota, card.avaliacoes_total, card.novo], [5, 0, true]);
@@ -412,10 +424,9 @@ test('avaliações: nota inicial 5,0 · Novo; pendente não conta; aprovada entr
 test('card enxuto: só foto, logo da loja, nome, estrelas e selo (mais cidade/UF/tipo dos filtros e os endereços)', async () => {
   const a = await lojaAprovada();
   await pool.query("UPDATE lojas SET logo_url = '/e2e-storage/logo.png' WHERE id = $1", [a.lojaId]);
-  await lojas.criarEspaco(
+  await publicar(
     a.lojaId,
     ESPACO('led-card', { descricao: 'Longa', preco: 100, periodo_preco: 'mes', latitude: -21.6, longitude: -48.3 }),
-    ADMIN,
   );
   const card = (await lojas.vitrine({})).find((c) => c.loja_slug === a.slug);
   assert.deepStrictEqual(Object.keys(card).sort(), [
@@ -509,6 +520,11 @@ test('rotas desligadas: estado público responde { ativo: false }; candidatura, 
       ['GET', '/admin/lojas/candidaturas'],
       ['GET', '/admin/lojas/filas'],
       ['POST', '/admin/lojas/candidaturas/1/aprovar'],
+      ['POST', '/admin/lojas/1/aprovar'],
+      ['POST', '/admin/lojas/1/condicoes'],
+      ['GET', '/admin/lojas/espacos/pendentes'],
+      ['POST', '/admin/lojas/espacos/1/revisao'],
+      ['GET', '/marketplace/api/filtros'],
       ['GET', '/admin/lojas/avaliacoes'],
       ['POST', '/admin/lojas/avaliacoes/1/moderacao'],
       ['GET', '/marketplace/api/lojas/x/espacos/y'],
@@ -527,7 +543,7 @@ test('rotas desligadas: estado público responde { ativo: false }; candidatura, 
   }
 });
 
-test('rotas ligadas: candidatura pela conta, painel fechado até aprovar, aprovação no Admin, formatos e avaliação pela vitrine', async () => {
+test('rotas ligadas: candidatura com modalidade, painel fechado até aprovar, pagamento, curadoria do espaço, formatos e avaliação', async () => {
   process.env.MARKETPLACE_ATIVO = '1';
   const app = await subirApp();
   const admin = { 'x-admin': '1' };
@@ -565,12 +581,30 @@ test('rotas ligadas: candidatura pela conta, painel fechado até aprovar, aprova
       admin,
     );
     assert.strictEqual(ap.status, 200, JSON.stringify(ap.corpo));
+    assert.strictEqual(ap.corpo.status, 'aguardando_pagamento');
     assert.ok((await papeis(conta.id)).includes('loja'));
+    // Mensal sem o primeiro pagamento: o painel abre (com as instruções), a
+    // configuração fica fechada e a loja não aparece ao público.
+    const esperando = await app.chamar('GET', '/conta/loja', null, daConta);
+    assert.strictEqual(esperando.status, 200);
+    assert.strictEqual(esperando.corpo.situacao, 'aguardando_pagamento');
+    const travada = await app.chamar('POST', '/conta/loja/espacos', ESPACO('cedo'), daConta);
+    assert.strictEqual(travada.status, 409, JSON.stringify(travada.corpo));
+    assert.strictEqual((await app.chamar('GET', `/marketplace/api/lojas/${ap.corpo.slug}`)).status, 404);
+    const pago = await app.chamar(
+      'POST',
+      `/admin/lojas/assinaturas/${ap.corpo.assinatura.id}/pagamentos`,
+      { pago_ate: ap.corpo.assinatura.fim, valor: 99, meio: 'pix' },
+      admin,
+    );
+    assert.strictEqual(pago.status, 201, JSON.stringify(pago.corpo));
     const ficha = await app.chamar('GET', '/conta/loja', null, daConta);
     assert.strictEqual(ficha.status, 200);
+    assert.strictEqual(ficha.corpo.status, 'ativa');
     assert.strictEqual(ficha.corpo.situacao, 'na_vitrine');
 
-    // Dona: espaço, disponibilidade, benefícios e formatos pelas rotas.
+    // Dona: espaço, disponibilidade, benefícios e formatos pelas rotas. O
+    // espaço ENVIADO vai para a fila da curadoria, não para a vitrine.
     const esp = await app.chamar(
       'POST',
       '/conta/loja/espacos',
@@ -578,6 +612,7 @@ test('rotas ligadas: candidatura pela conta, painel fechado até aprovar, aprova
       daConta,
     );
     assert.strictEqual(esp.status, 201, JSON.stringify(esp.corpo));
+    assert.strictEqual(esp.corpo.status, 'pendente_aprovacao');
     const disp = await app.chamar(
       'PATCH',
       `/conta/loja/espacos/${esp.corpo.id}`,
@@ -605,8 +640,17 @@ test('rotas ligadas: candidatura pela conta, painel fechado até aprovar, aprova
       404,
     );
 
-    // Vitrine: card, detalhe, avaliação (pendente) e pedido com formato.
+    // Curadoria: fora da vitrine até o Admin aprovar pela fila.
     const slug = ap.corpo.slug;
+    assert.strictEqual((await app.chamar('GET', `/marketplace/api/lojas/${slug}/espacos/outdoor-1`)).status, 404);
+    const pendentes = await app.chamar('GET', '/admin/lojas/espacos/pendentes', null, admin);
+    assert.ok(pendentes.corpo.some((x) => x.id === esp.corpo.id && x.formatos.length === 1));
+    assert.ok((await app.chamar('GET', '/admin/lojas/filas', null, admin)).corpo.lojas_espacos_pendentes >= 1);
+    const rev = await app.chamar('POST', `/admin/lojas/espacos/${esp.corpo.id}/revisao`, { acao: 'aprovar' }, admin);
+    assert.strictEqual(rev.status, 200, JSON.stringify(rev.corpo));
+    assert.strictEqual(rev.corpo.status, 'publicado');
+
+    // Vitrine: card, detalhe, avaliação (pendente) e pedido com formato.
     const det = await app.chamar('GET', `/marketplace/api/lojas/${slug}/espacos/outdoor-1`);
     assert.strictEqual(det.status, 200);
     assert.deepStrictEqual(det.corpo.espaco.beneficios, ['Iluminado à noite']);
@@ -656,14 +700,13 @@ test('página /loja/<slug>/<espaco>: título e meta escapados, sem nada inline; 
   const app = await subirApp();
   try {
     const a = await lojaAprovada();
-    await lojas.criarEspaco(
+    await publicar(
       a.lojaId,
       ESPACO('painel-x', {
         nome: 'Painel <b>&</b> "Centro" $&',
         descricao: '<script>alert(1)</script> Avenida',
         bairro: 'Centro',
       }),
-      ADMIN,
     );
     await pool.query("UPDATE lojas_espacos SET foto_url = 'https://exemplo.supabase.co/x.png' WHERE loja_id = $1", [
       a.lojaId,
@@ -710,6 +753,7 @@ test('LGPD: a exportação da titular traz os formatos dos espaços — não as 
   const a = await lojaAprovada();
   const e = await lojas.criarEspaco(a.lojaId, ESPACO('led-lgpd'), ADMIN);
   await lojas.criarFormato(a.lojaId, e.id, { nome: 'Pacote LGPD', sob_consulta: true }, ADMIN);
+  await lojas.revisarEspaco(e.id, { acao: 'aprovar' }, ADMIN);
   await lojas.registrarAvaliacao(a.slug, 'led-lgpd', { nota: 5, autor: 'Terceira Pessoa' });
   const exp = await require('../src/titular/repository').exportarConta(a.conta.id);
   assert.deepStrictEqual(

@@ -73,7 +73,10 @@ const novoPlano = (dados = {}) =>
     ...dados,
   });
 
-async function lojaAtiva({ conta = null, inicio, plano = null } = {}) {
+// Loja aprovada no contrato (migration 126): a aprovação a deixa em
+// `aguardando_pagamento`; o primeiro pagamento (`pagoAte`, padrão: o fim do
+// contrato; `null` = nenhum) a deixa ativa.
+async function lojaAtiva({ conta = null, inicio, plano = null, pagoAte } = {}) {
   const c = conta || (await novaConta());
   const loja = await lojas.criarLoja(
     {
@@ -86,10 +89,29 @@ async function lojaAtiva({ conta = null, inicio, plano = null } = {}) {
     },
     ADMIN,
   );
-  await lojas.mudarStatus(loja.id, 'ativa', null, ADMIN);
   const p = plano || (await novoPlano());
-  const assinatura = await lojas.criarAssinatura(loja.id, { plano_loja_id: p.id, inicio }, ADMIN, emMatao(inicio));
+  const ap = await lojas.aprovarLoja(
+    loja.id,
+    { modalidade: p.modalidade, plano_loja_id: p.id, inicio },
+    ADMIN,
+    emMatao(inicio),
+  );
+  const assinatura = ap.assinatura;
+  if (pagoAte !== null) {
+    await lojas.registrarPagamento(
+      assinatura.id,
+      { pago_ate: pagoAte ?? assinatura.fim, valor: 79.9, meio: 'pix' },
+      ADMIN,
+    );
+  }
   return { conta: c, loja, plano: p, assinatura };
+}
+
+// Espaço na vitrine: a dona envia e o Admin aprova (curadoria, migration 126).
+async function espacoPublicado(lojaId, dados) {
+  const e = await lojas.criarEspaco(lojaId, { ...dados, status: 'publicado' }, ADMIN);
+  assert.strictEqual(e.status, 'pendente_aprovacao', 'a dona envia; quem publica é a aprovação');
+  return lojas.revisarEspaco(e.id, { acao: 'aprovar' }, ADMIN);
 }
 
 const situacaoEm = async (lojaId, dia) => (await lojas.ficha(lojaId, emMatao(dia))).situacao;
@@ -153,7 +175,9 @@ test('status da loja: transições, motivo obrigatório para suspender, encerrad
   const conta = await novaConta();
   const loja = await lojas.criarLoja({ conta_id: conta.id, slug: `st-${sufixo()}`, nome: 'Status' }, ADMIN);
   await assert.rejects(lojas.mudarStatus(loja.id, 'suspensa', 'x', ADMIN), /rascunho para suspensa/);
-  await lojas.mudarStatus(loja.id, 'ativa', null, ADMIN);
+  // Rascunho só fica ativa pela aprovação (migration 126), nunca pelo botão de status.
+  await assert.rejects(lojas.mudarStatus(loja.id, 'ativa', null, ADMIN), /aprovação/);
+  await lojas.aprovarLoja(loja.id, { modalidade: 'taxa', taxa_percentual: 5 }, ADMIN);
   await assert.rejects(lojas.mudarStatus(loja.id, 'suspensa', '', ADMIN), /motivo/);
   await lojas.mudarStatus(loja.id, 'suspensa', 'documentação pendente', ADMIN);
   await lojas.mudarStatus(loja.id, 'ativa', null, ADMIN);
@@ -162,23 +186,33 @@ test('status da loja: transições, motivo obrigatório para suspender, encerrad
   await assert.rejects(lojas.criarAssinatura(loja.id, { plano_loja_id: 'qualquer' }, ADMIN), /encerrada/);
 });
 
-test('vigência na vitrine: antes do início fora; tolerância sem pagamento; inadimplente sai; pagamento volta; vencida sai', async () => {
-  const { loja, assinatura } = await lojaAtiva({ inicio: '2030-03-01' });
+test('vigência na vitrine: sem pagamento fora (gate); antes do início fora; tolerância depois do pago; inadimplente sai; pagamento volta; vencida sai', async () => {
+  const { loja, assinatura } = await lojaAtiva({ inicio: '2030-03-01', pagoAte: null });
   assert.strictEqual(assinatura.fim, '2030-03-31');
+  // Gate de pagamento (migration 126): aprovada no contrato, fica fora da
+  // vitrine até o primeiro pagamento — a tolerância não vale antes dele.
+  assert.strictEqual(await situacaoEm(loja.id, '2030-03-05'), 'aguardando_pagamento');
+  assert.strictEqual(await naVitrine(loja.slug, '2030-03-05'), false);
+  const primeiro = await lojas.registrarPagamento(
+    assinatura.id,
+    { pago_ate: '2030-03-10', valor: 30, meio: 'pix', referencia: 'PIX-0' },
+    ADMIN,
+  );
+  assert.strictEqual(primeiro.loja_status, 'ativa', 'o primeiro pagamento libera a loja');
   assert.strictEqual(await situacaoEm(loja.id, '2030-02-28'), 'aguardando_inicio');
   assert.strictEqual(await naVitrine(loja.slug, '2030-02-28'), false);
-  // Nada pago: vale até início − 1 + 5 dias de tolerância = 05/03.
-  assert.strictEqual(await situacaoEm(loja.id, '2030-03-05'), 'na_vitrine');
-  assert.strictEqual(await naVitrine(loja.slug, '2030-03-05'), true);
-  assert.strictEqual(await situacaoEm(loja.id, '2030-03-06'), 'inadimplente');
-  assert.strictEqual(await naVitrine(loja.slug, '2030-03-06'), false);
+  // Pago até 10/03: vale até 10/03 + 5 dias de tolerância = 15/03.
+  assert.strictEqual(await situacaoEm(loja.id, '2030-03-15'), 'na_vitrine');
+  assert.strictEqual(await naVitrine(loja.slug, '2030-03-15'), true);
+  assert.strictEqual(await situacaoEm(loja.id, '2030-03-16'), 'inadimplente');
+  assert.strictEqual(await naVitrine(loja.slug, '2030-03-16'), false);
   // Pagamento registrado até o fim do contrato: volta para a vitrine.
   await lojas.registrarPagamento(
     assinatura.id,
     { pago_ate: '2030-03-31', valor: 79.9, meio: 'pix', referencia: 'PIX-1' },
     ADMIN,
   );
-  assert.strictEqual(await naVitrine(loja.slug, '2030-03-06'), true);
+  assert.strictEqual(await naVitrine(loja.slug, '2030-03-16'), true);
   assert.strictEqual(await naVitrine(loja.slug, '2030-03-31'), true, 'o último dia é inclusivo');
   assert.strictEqual(await situacaoEm(loja.id, '2030-04-01'), 'vencida');
   assert.strictEqual(await naVitrine(loja.slug, '2030-04-01'), false);
@@ -218,8 +252,7 @@ test('renovação: só depois de vencer (a vencida vira encerrada); cancelar tir
 });
 
 test('suspensão da loja e conta suspensa/excluída tiram da vitrine; reativar devolve', async () => {
-  const { loja, conta, assinatura } = await lojaAtiva({ inicio: '2030-03-01' });
-  await lojas.registrarPagamento(assinatura.id, { pago_ate: '2030-03-31', valor: 79.9, meio: 'pix' }, ADMIN);
+  const { loja, conta } = await lojaAtiva({ inicio: '2030-03-01' });
   assert.strictEqual(await naVitrine(loja.slug, '2030-03-10'), true);
   await lojas.mudarStatus(loja.id, 'suspensa', 'denúncia em análise', ADMIN);
   assert.strictEqual(await naVitrine(loja.slug, '2030-03-10'), false);
@@ -233,25 +266,19 @@ test('suspensão da loja e conta suspensa/excluída tiram da vitrine; reativar d
 });
 
 test('catálogo: só espaço publicado de loja visível; filtros por cidade e tipo; sem dado cadastral na vitrine', async () => {
-  const { loja, assinatura } = await lojaAtiva({ inicio: '2030-03-01' });
-  await lojas.registrarPagamento(assinatura.id, { pago_ate: '2030-03-31', valor: 79.9, meio: 'pix' }, ADMIN);
+  const { loja } = await lojaAtiva({ inicio: '2030-03-01' });
   const cidade = `Cidade ${sufixo()}`;
-  await lojas.criarEspaco(
-    loja.id,
-    {
-      slug: 'totem-centro',
-      nome: 'Totem do Centro',
-      tipo: 'totem',
-      cidade,
-      uf: 'sp',
-      preco: 300,
-      periodo_preco: 'semana',
-      status: 'publicado',
-      latitude: -21.6,
-      longitude: -48.36,
-    },
-    ADMIN,
-  );
+  await espacoPublicado(loja.id, {
+    slug: 'totem-centro',
+    nome: 'Totem do Centro',
+    tipo: 'totem',
+    cidade,
+    uf: 'sp',
+    preco: 300,
+    periodo_preco: 'semana',
+    latitude: -21.6,
+    longitude: -48.36,
+  });
   await lojas.criarEspaco(loja.id, { slug: 'led-rascunho', nome: 'LED', tipo: 'painel_led', cidade, uf: 'SP' }, ADMIN);
   await assert.rejects(
     lojas.criarEspaco(
@@ -285,13 +312,8 @@ test('catálogo: só espaço publicado de loja visível; filtros por cidade e ti
 });
 
 test('contato: só loja visível e espaço publicado dela; fica com a loja', async () => {
-  const { loja, assinatura } = await lojaAtiva({ inicio: '2030-03-01' });
-  await lojas.registrarPagamento(assinatura.id, { pago_ate: '2030-03-31', valor: 79.9, meio: 'pix' }, ADMIN);
-  await lojas.criarEspaco(
-    loja.id,
-    { slug: 'painel-1', nome: 'Painel 1', tipo: 'painel_led', cidade: 'Matão', uf: 'SP', status: 'publicado' },
-    ADMIN,
-  );
+  const { loja } = await lojaAtiva({ inicio: '2030-03-01' });
+  await espacoPublicado(loja.id, { slug: 'painel-1', nome: 'Painel 1', tipo: 'painel_led', cidade: 'Matão', uf: 'SP' });
   await lojas.criarEspaco(loja.id, { slug: 'oculto', nome: 'Oculto', tipo: 'totem', cidade: 'Matão', uf: 'SP' }, ADMIN);
   const dados = {
     nome: 'Comprador',
@@ -316,13 +338,8 @@ test('contato: só loja visível e espaço publicado dela; fica com a loja', asy
 });
 
 test('LGPD: a exportação da titular traz a loja, o contrato com pagamentos e os espaços — não os contatos de terceiros', async () => {
-  const { conta, loja, assinatura } = await lojaAtiva({ inicio: '2030-03-01' });
-  await lojas.registrarPagamento(assinatura.id, { pago_ate: '2030-03-31', valor: 79.9, meio: 'pix' }, ADMIN);
-  await lojas.criarEspaco(
-    loja.id,
-    { slug: 'e1', nome: 'Espaço 1', tipo: 'totem', cidade: 'Matão', uf: 'SP', status: 'publicado' },
-    ADMIN,
-  );
+  const { conta, loja } = await lojaAtiva({ inicio: '2030-03-01' });
+  await espacoPublicado(loja.id, { slug: 'e1', nome: 'Espaço 1', tipo: 'totem', cidade: 'Matão', uf: 'SP' });
   await lojas.registrarContato(
     loja.slug,
     { nome: 'Terceiro', email: 'terceiro@example.com', mensagem: 'oi' },
@@ -448,24 +465,50 @@ test('rotas ligadas: Admin cria e ativa, dona edita só a vitrine dela, público
     assert.strictEqual(criada.status, 201, JSON.stringify(criada.corpo));
     assert.strictEqual(criada.corpo.documento, '12345678000199');
     const lojaId = criada.corpo.id;
+    // Ativar pelo botão de status não vale: a loja em rascunho é APROVADA
+    // (modalidade e condições — migration 126).
     assert.strictEqual(
       (await app.chamar('POST', `/admin/lojas/${lojaId}/status`, { status: 'ativa' }, admin)).status,
-      200,
+      409,
     );
-    const ass = await app.chamar(
+    const ap = await app.chamar(
       'POST',
-      `/admin/lojas/${lojaId}/assinaturas`,
-      { plano_loja_id: plano.corpo.id, inicio: hoje },
+      `/admin/lojas/${lojaId}/aprovar`,
+      { modalidade: 'mensal', plano_loja_id: plano.corpo.id, inicio: hoje },
       admin,
     );
-    assert.strictEqual(ass.status, 201, JSON.stringify(ass.corpo));
+    assert.strictEqual(ap.status, 200, JSON.stringify(ap.corpo));
+    assert.strictEqual(ap.corpo.status, 'aguardando_pagamento');
+    const ass = { corpo: ap.corpo.assinatura };
     assert.strictEqual(ass.corpo.fim >= hoje, true);
 
-    // Dona: sem sessão 401; outra conta sem loja 404; a dona cria espaço.
+    // Dona: sem sessão 401; outra conta sem loja 404.
     assert.strictEqual((await app.chamar('GET', '/conta/loja')).status, 401);
     const outra = await novaConta();
     assert.strictEqual((await app.chamar('GET', '/conta/loja', null, { 'x-conta': String(outra.id) })).status, 404);
     const daDona = { 'x-conta': String(dona.id) };
+    // Gate de pagamento: o painel abre (lê), mas a configuração espera o pagamento.
+    const esperando = await app.chamar('GET', '/conta/loja', null, daDona);
+    assert.strictEqual(esperando.status, 200);
+    assert.strictEqual(esperando.corpo.situacao, 'aguardando_pagamento');
+    const travado = await app.chamar(
+      'POST',
+      '/conta/loja/espacos',
+      { slug: 'totem-1', nome: 'Totem 1', tipo: 'totem', cidade: 'Matão', uf: 'SP' },
+      daDona,
+    );
+    assert.strictEqual(travado.status, 409);
+    assert.match(travado.corpo.erro, /pagamento/);
+    const pag = await app.chamar(
+      'POST',
+      `/admin/lojas/assinaturas/${ass.corpo.id}/pagamentos`,
+      { pago_ate: ass.corpo.fim, valor: 99, meio: 'pix' },
+      admin,
+    );
+    assert.strictEqual(pag.status, 201, JSON.stringify(pag.corpo));
+    assert.strictEqual(pag.corpo.loja_status, 'ativa');
+
+    // A dona envia o espaço; ele espera a curadoria antes da vitrine.
     const espaco = await app.chamar(
       'POST',
       '/conta/loja/espacos',
@@ -473,6 +516,18 @@ test('rotas ligadas: Admin cria e ativa, dona edita só a vitrine dela, público
       daDona,
     );
     assert.strictEqual(espaco.status, 201, JSON.stringify(espaco.corpo));
+    assert.strictEqual(espaco.corpo.status, 'pendente_aprovacao');
+    assert.deepStrictEqual((await app.chamar('GET', `/marketplace/api/lojas/${slug}`)).corpo.espacos, []);
+    const filaCuradoria = await app.chamar('GET', '/admin/lojas/espacos/pendentes', null, admin);
+    assert.ok(filaCuradoria.corpo.some((e) => e.id === espaco.corpo.id));
+    const aprovado = await app.chamar(
+      'POST',
+      `/admin/lojas/espacos/${espaco.corpo.id}/revisao`,
+      { acao: 'aprovar' },
+      admin,
+    );
+    assert.strictEqual(aprovado.status, 200, JSON.stringify(aprovado.corpo));
+    assert.strictEqual(aprovado.corpo.status, 'publicado');
     // Loja ativa: a dona edita o perfil (nome, descrição), mas o cadastro
     // conferido (documento) só muda pelo Admin.
     const edit = await app.chamar(
@@ -562,7 +617,7 @@ test('moderação: bloqueio do Admin trava a republicação pela dona, no reposi
   const hoje = hojeComercial();
   const { loja } = await lojaAtiva({ inicio: hoje });
   const dona = { operador: `conta:${loja.conta_id}`, operadorAccess: null };
-  const espaco = await lojas.criarEspaco(loja.id, { ...ESPACO_LED, status: 'publicado' }, dona);
+  const espaco = await espacoPublicado(loja.id, ESPACO_LED);
   const naLoja = async () => (await lojas.lojaPublica(loja.slug)).espacos.some((e) => e.slug === 'led-1');
   const naVitrineGeral = async () => (await lojas.vitrine({})).some((e) => e.loja_slug === loja.slug);
   assert.ok(await naLoja());
@@ -587,6 +642,7 @@ test('moderação: bloqueio do Admin trava a republicação pela dona, no reposi
     ADMIN,
   );
   assert.strictEqual(bloqueado.status, 'pausado');
+  assert.strictEqual(bloqueado.aprovado_em, null, 'o bloqueio derruba a aprovação (migration 126)');
   assert.ok(bloqueado.bloqueado_admin_em);
   assert.strictEqual(bloqueado.bloqueado_motivo, 'Endereço não confere');
   assert.strictEqual(await naLoja(), false);
@@ -615,13 +671,17 @@ test('moderação: bloqueio do Admin trava a republicação pela dona, no reposi
     (e) => e.code === '23514',
   );
 
-  // Liberar: destrava, mas não publica sozinho.
+  // Liberar: destrava, mas não publica sozinho — e, como o bloqueio derrubou a
+  // aprovação, o envio da dona volta para a curadoria antes da vitrine.
   const liberado = await lojas.moderarEspaco(loja.id, espaco.id, { acao: 'liberar' }, ADMIN);
   assert.strictEqual(liberado.status, 'pausado');
   assert.strictEqual(liberado.bloqueado_admin_em, null);
   assert.strictEqual(liberado.bloqueado_motivo, null);
   assert.strictEqual(await naLoja(), false);
-  await lojas.atualizarEspaco(loja.id, espaco.id, { status: 'publicado' }, dona);
+  const reenvio = await lojas.atualizarEspaco(loja.id, espaco.id, { status: 'publicado' }, dona);
+  assert.strictEqual(reenvio.status, 'pendente_aprovacao');
+  assert.strictEqual(await naLoja(), false);
+  await lojas.revisarEspaco(espaco.id, { acao: 'aprovar' }, ADMIN);
   assert.ok(await naLoja());
 
   // Bloquear um arquivado não o ressuscita como pausado.
@@ -652,7 +712,9 @@ test('moderação: bloqueio do Admin trava a republicação pela dona, no reposi
 test('retenção: contato com mais de 12 meses sai no expurgo, o recente fica', async () => {
   assert.strictEqual(lojas.RETENCAO_CONTATOS_MESES, 12);
   const { loja } = await lojaAtiva({ inicio: hojeComercial() });
-  const contato = (nome) => lojas.registrarContato(loja.slug, { nome, email: 'c@example.com', mensagem: 'Orçamento' });
+  // Mensagem diferente em cada um: o mesmo e-mail e mensagem em 10 min é envio repetido.
+  const contato = (nome) =>
+    lojas.registrarContato(loja.slug, { nome, email: 'c@example.com', mensagem: `Orçamento de ${nome}` });
   const velho = await contato('Antigo');
   const quase = await contato('Quase um ano');
   const novo = await contato('Recente');
@@ -695,7 +757,7 @@ test('cadastro: dona preenche razão social e documento só em rascunho; depois,
   );
   assert.strictEqual(r.razao_social, 'Cadastro Painéis Ltda');
   assert.strictEqual(r.documento, '12345678000199');
-  await lojas.mudarStatus(loja.id, 'ativa', null, ADMIN);
+  await lojas.aprovarLoja(loja.id, { modalidade: 'taxa', taxa_percentual: 5 }, ADMIN);
   const depois = await lojas.atualizarLoja(
     loja.id,
     { razao_social: 'Outra Ltda', documento: '98765432000100', nome: 'Cadastro Novo' },
@@ -758,8 +820,14 @@ test('páginas ligadas: vitrine, página da loja e painel da dona, sem nada inli
     );
     // Rascunho: fora da vitrine, a página não existe.
     assert.strictEqual((await app.pagina(`/loja/${loja.slug}`)).status, 404);
-    await lojas.mudarStatus(loja.id, 'ativa', null, ADMIN);
-    await lojas.criarAssinatura(loja.id, { plano_loja_id: (await novoPlano()).id, inicio: hojeComercial() }, ADMIN);
+    // Aprovada no contrato: ainda fora da vitrine (aguardando o pagamento).
+    const ap = await lojas.aprovarLoja(
+      loja.id,
+      { modalidade: 'mensal', plano_loja_id: (await novoPlano()).id, inicio: hojeComercial() },
+      ADMIN,
+    );
+    assert.strictEqual((await app.pagina(`/loja/${loja.slug}`)).status, 404, 'aguardando pagamento: fora da vitrine');
+    await lojas.registrarPagamento(ap.assinatura.id, { pago_ate: ap.assinatura.fim, valor: 99, meio: 'pix' }, ADMIN);
 
     const p = await app.pagina(`/loja/${loja.slug}`);
     assert.strictEqual(p.status, 200);
@@ -921,6 +989,7 @@ test('rede própria intacta: playlist idêntica e conta anunciante sem plano/cic
     telefone: '16999990000',
     cidade: 'Matão',
     uf: 'SP',
+    modalidade: 'mensal',
   });
   const aprovada = await lojas.aprovarCandidatura(
     cand.id,
@@ -950,6 +1019,8 @@ test('rede própria intacta: playlist idêntica e conta anunciante sem plano/cic
     { nome: 'Pacote 15 s', duracao_segundos: 15, frequencia_exibicoes: 6, preco: 300, periodo: 'semana' },
     ADMIN,
   );
+  // Curadoria (migration 126): a aprovação do espaço também não toca a Core.
+  await lojas.revisarEspaco(espaco.id, { acao: 'aprovar' }, ADMIN);
   const av = await lojas.registrarAvaliacao(loja.slug, 'tela-1', { nota: 4, autor: 'Cliente' });
   await lojas.moderarAvaliacao(av.id, 'aprovar', ADMIN);
   await lojas.registrarContato(loja.slug, {

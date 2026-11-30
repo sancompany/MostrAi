@@ -56,7 +56,9 @@
         <p>Para conversar sobre isso, <a href="/contato.html">fale com a Mostraí</a>.</p></div>`;
       return;
     }
+    const MOD = { taxa: 'Por taxa', mensal: 'Contrato mensal', anual: 'Contrato Anual+' };
     estado.innerHTML = `<div class="loja-situacao loja-situacao-pendente"><h1>Candidatura em análise</h1>
+      ${c.modalidade_solicitada ? `<p>Modalidade pedida: <b>${esc(MOD[c.modalidade_solicitada])}</b>.</p>` : ''}
       <p>Recebemos o cadastro de <b>${esc(c.nome)}</b> em ${esc(window.dataBR(c.candidatura_em))}. A Mostraí confere os dados e entra em contato para combinar o plano.</p>
       <p class="u-dim">Endereço sugerido da loja: /loja/${esc(c.slug)} (a Mostraí confirma na aprovação).</p></div>`;
   }
@@ -89,8 +91,8 @@
     const dados = Object.fromEntries(new FormData(form));
     for (const k of Object.keys(dados)) if (dados[k] === '') dados[k] = null;
     if (dados.uf) dados.uf = dados.uf.toUpperCase();
-    if (!dados.nome || !dados.documento || !dados.telefone || !dados.cidade || !dados.uf) {
-      msg.textContent = 'Preencha nome fantasia, CNPJ ou CPF, WhatsApp, cidade e UF.';
+    if (!dados.nome || !dados.documento || !dados.telefone || !dados.cidade || !dados.uf || !dados.modalidade) {
+      msg.textContent = 'Preencha nome fantasia, CNPJ ou CPF, WhatsApp, cidade, UF e escolha a modalidade.';
       msg.className = 'form-msg err';
       return;
     }

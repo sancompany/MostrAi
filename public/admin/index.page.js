@@ -818,6 +818,12 @@ const MODULOS = [
         fila: 'lojas_candidaturas',
         render: (el) => window.renderLojasCandidaturas(el),
       },
+      {
+        id: 'espacos',
+        nome: 'Espaços pendentes',
+        fila: 'lojas_espacos_pendentes',
+        render: (el) => window.renderLojasEspacosPendentes(el),
+      },
       { id: 'planos', nome: 'Planos de loja', render: (el) => window.renderLojasPlanos(el) },
       { id: 'moderacao', nome: 'Moderação', render: (el) => window.renderLojasModeracao(el) },
       {
@@ -841,8 +847,10 @@ const SUBTITULOS = {
   'lojas/planos': 'Planos de loja (Mensal e Anual+). O contrato copia o plano: mudar aqui não muda contrato assinado.',
   'lojas/moderacao': 'Espaços de todas as lojas. Bloquear tira da vitrine até você liberar.',
   'lojas/candidaturas':
-    'Empresas que pediram uma loja pela Home. Aprovar ativa a loja, libera o painel e cria o contrato.',
+    'Empresas que pediram uma loja pela Home, com a modalidade escolhida. Aprovar define as condições: por taxa a loja fica ativa; no contrato, espera o primeiro pagamento.',
   'lojas/avaliacoes': 'Avaliações dos espaços. Só a aprovada aparece na página e entra na média.',
+  'lojas/espacos':
+    'Cada espaço enviado pelas lojas passa por aqui antes da vitrine. Mudança crítica num espaço aprovado volta para cá.',
   visaogeral: 'O que precisa de você agora, o resultado do mês e a fotografia da rede.',
   criativos: 'Anúncios enviados pelas contas, esperando aprovação antes de entrar no ar.',
   candidaturas: 'Pedidos de novos pontos feitos pelo painel. Aprovado vira ponto na hora.',

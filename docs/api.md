@@ -420,7 +420,7 @@ das rotas em 24/09/2026 (**410**; dado e histórico ficam no banco).
 | GET | `/admin/banco-horas/aguardando-credito` | Histórico: a fila da válvula de 3 meses, que saiu em 25/09/2026 (banco de horas não expira — RN-53). Nenhum código põe linha nova lá; a rota só lista alguma linha antiga ainda não resolvida (em produção: nenhuma). |
 | POST | `/admin/banco-horas/:id/resolver` | Marca a linha como resolvida (`resolvido_em`) — registra QUE o admin decidiu (crédito manual, desconto na próxima fatura, ou nada), nunca decide o quê nem move dinheiro sozinho. 404 se a linha não existe ou já foi resolvida. |
 
-### Marketplace de Lojas (migrations 123, 124 e 125) — desligado sem `MARKETPLACE_ATIVO=1`
+### Marketplace de Lojas (migrations 123 a 126) — desligado sem `MARKETPLACE_ATIVO=1`
 
 Sem a chave, toda rota e página abaixo responde 404 (o router se retira e
 quem responde é o 404 do site). As exceções são
@@ -430,6 +430,12 @@ loja" da Home) se mostram o Marketplace. Nenhuma rota lê ou escreve tabela da r
 (`planos`, `assinaturas`, `pontos`, `dispositivos`, playlist). Sem venda ao
 comprador: a vitrine capta contato. Regras e estado em
 `docs/marketplace/README.md`.
+
+O funil (migration 126): candidatura com `modalidade` → aprovação no Admin
+(por taxa: `ativa` na hora; Mensal/Anual+: `aguardando_pagamento` até o
+primeiro pagamento registrado) → configuração da loja → cada espaço
+enviado passa pela curadoria do Admin (`pendente_aprovacao` →
+`publicado` ou `ajuste_solicitado`) → vitrine.
 
 Imagens (logo da loja, foto do espaço) só entram por upload multipart
 (campo `arquivo`, até 5 MB → 413): tipo conferido pelos bytes (JPG, PNG,
@@ -445,67 +451,72 @@ JSON é ignorada.
 | POST | `/admin/lojas/planos` | Cria `{id, nome, modalidade: mensal\|anual, prazo_meses, valor_mensal, taxa_percentual?, dias_tolerancia?}`. Anual exige 12+ meses. 409 se o id existe. |
 | PATCH | `/admin/lojas/planos/:id` | Altera o plano; contrato já assinado não muda (a assinatura copiou os valores). |
 | GET | `/admin/lojas/contas?busca=` | Contas que podem virar loja (por nome, e-mail ou id; 2+ caracteres): sem loja, não excluídas, fora da conta própria. Até 20. |
-| GET | `/admin/lojas/filas` | Contadores do menu: `{lojas_candidaturas, lojas_avaliacoes}` (o módulo Lojas busca os próprios; o `/admin/resumo` da Core não muda). |
-| GET | `/admin/lojas/candidaturas` | Candidaturas pendentes (lojas em `rascunho` vindas do "Criar minha loja"), com a conta. |
-| POST | `/admin/lojas/candidaturas/:id/aprovar` | `{slug?, plano_loja_id, inicio?}` — numa transação: confirma (ou troca) o endereço, ativa a loja, dá o papel `loja` à conta e cria o contrato. Qualquer falha desfaz tudo. 409: não é candidatura pendente ou endereço já usado; 404: plano inexistente. |
+| GET | `/admin/lojas/filas` | Contadores do menu: `{lojas_candidaturas, lojas_espacos_pendentes, lojas_avaliacoes}` (o módulo Lojas busca os próprios; o `/admin/resumo` da Core não muda). |
+| GET | `/admin/lojas/candidaturas` | Candidaturas pendentes (lojas em `rascunho` vindas do "Criar minha loja"), com a conta e a `modalidade_solicitada`. |
+| POST | `/admin/lojas/candidaturas/:id/aprovar` | `{slug?, modalidade?, taxa_percentual?, plano_loja_id?, inicio?}` — numa transação: confirma (ou troca) o endereço e a modalidade (padrão: a pedida), dá o papel `loja` à conta e: **taxa** → `taxa_percentual` obrigatório (0–30), loja `ativa`, sem contrato; **mensal/anual** → `plano_loja_id` obrigatório e da mesma modalidade, cria o contrato e a loja fica `aguardando_pagamento`. Resposta `{loja_id, slug, modalidade, status, taxa_percentual, assinatura}`. Qualquer falha desfaz tudo. 409: não é loja em rascunho, endereço já usado ou plano de outra modalidade; 404: plano inexistente; 400: modalidade ou percentual inválido. |
+| POST | `/admin/lojas/:id/aprovar` | O mesmo passo para a loja criada pela Mostraí ("Nova loja"), na ficha — aí a `modalidade` vem do Admin (não há pedido). |
+| POST | `/admin/lojas/:id/condicoes` | `{modalidade, taxa_percentual?}` — muda as condições de loja aprovada (`ativa`, `suspensa` ou `aguardando_pagamento`): por taxa com o percentual; para `mensal`/`anual`, exige antes uma assinatura ativa daquela modalidade (409). Loja em `aguardando_pagamento` que vai para a taxa fica `ativa`. Resposta: as condições (`modalidade, modalidade_solicitada, taxa_percentual, origem_taxa, assinatura_id, plano_loja_id, isencao_tarifa_gateway`) e `loja_status`. Evento `condicoes_comerciais`. |
+| GET | `/admin/lojas/espacos/pendentes` | Fila da curadoria: espaços em `pendente_aprovacao` (do envio mais antigo), com a loja (`loja_slug`, `loja_nome`, `loja_status`, `loja_modalidade`), os formatos e `ultima_aprovacao_em` (reenvio de espaço que já esteve na vitrine). Até 300. |
+| POST | `/admin/lojas/espacos/:espaco/revisao` | `{acao: aprovar}` → `publicado` (com `aprovado_em`, `aprovado_por`); `{acao: ajuste, motivo}` (3–500) → `ajuste_solicitado`, a dona vê o motivo. 409 se o espaço não está na fila ou está bloqueado; 404 se não existe. Eventos `espaco_aprovado`/`espaco_ajuste_solicitado`. |
 | POST | `/admin/lojas/candidaturas/:id/recusar` | `{motivo}` (3–300) — a loja vai a `encerrada` com `recusada_em`; a conta vê o motivo. O cadastro é anonimizado em 6 meses. |
 | GET | `/admin/lojas/avaliacoes?status=` | Avaliações dos espaços (`pendente` por padrão; vazio = todas), com espaço e loja. Até 300. |
 | POST | `/admin/lojas/avaliacoes/:id/moderacao` | `{acao: aprovar\|recusar}` — também volta atrás numa já moderada. Recalcula a média do espaço na mesma transação. |
 | GET | `/admin/lojas/espacos` | Fila de moderação: espaços de todas as lojas (publicados primeiro), com a loja, `loja_na_vitrine` e o bloqueio. Até 500. |
 | GET | `/admin/lojas` | Lojas com a assinatura ativa e a `situacao` calculada. |
 | POST | `/admin/lojas` | Cria `{conta_id, slug, nome, razao_social?, documento?, email?, telefone?, cidade?, uf?, descricao?, cor_primaria?}` em `rascunho` e põe o papel `loja` na conta. 409: endereço já usado ou conta já tem loja. |
-| GET | `/admin/lojas/:id` | Ficha: loja, `situacao`, assinatura, espaços, total de contatos e `historico` (todas as assinaturas com os pagamentos, últimos 100 eventos). |
+| GET | `/admin/lojas/:id` | Ficha: loja, `situacao`, `condicoes`, assinatura, espaços (com os formatos e o estado da curadoria), total de contatos e `historico` (todas as assinaturas com os pagamentos, últimos 100 eventos). |
 | PATCH | `/admin/lojas/:id` | Altera o cadastro. |
 | POST | `/admin/lojas/:id/logo` | Upload da logo (multipart). |
-| POST | `/admin/lojas/:id/status` | `{status, motivo?}` — rascunho→ativa/encerrada, ativa↔suspensa, →encerrada (final). Motivo obrigatório para suspender e encerrar. |
+| POST | `/admin/lojas/:id/status` | `{status, motivo?}` — ativa↔suspensa e →encerrada (final; também de `rascunho` e de `aguardando_pagamento`). Motivo obrigatório para suspender e encerrar. Ativar uma loja em rascunho é a **aprovação** e tirar de `aguardando_pagamento` é o **pagamento**: as duas pelo botão de status dão 409 com a mensagem. |
 | POST | `/admin/lojas/:id/assinaturas` | `{plano_loja_id, inicio?}` — contrato de início + prazo − 1 dia. Uma ativa por loja; a vencida vira `encerrada` na renovação; em curso → 409 (cancelar antes). |
-| POST | `/admin/lojas/assinaturas/:id/pagamentos` | `{pago_ate, valor, meio, referencia?}` — estende `pago_ate` (nunca para trás, nunca além do fim). Registro imutável. |
+| POST | `/admin/lojas/assinaturas/:id/pagamentos` | `{pago_ate, valor, meio, referencia?}` — estende `pago_ate` (nunca para trás, nunca além do fim). Registro imutável. O primeiro pagamento de loja em `aguardando_pagamento` a deixa `ativa` na mesma transação. Resposta `{assinatura, pagamento, loja_status}`. |
 | POST | `/admin/lojas/assinaturas/:id/cancelar` | `{motivo}` — tira da vitrine na hora. |
 | GET | `/admin/lojas/:id/contatos` | Contatos recebidos pela vitrine. |
-| POST | `/admin/lojas/:id/espacos/:espaco/moderacao` | `{acao: bloquear, motivo}` (3–300 caracteres) tira o espaço da vitrine (`pausado`; arquivado fica arquivado) e trava a republicação pela dona. `{acao: liberar}` só destrava — o espaço segue pausado até a dona publicar. 404: espaço de outra loja, ou liberar sem bloqueio. Evento `espaco_bloqueado`/`espaco_liberado` no histórico. |
+| POST | `/admin/lojas/:id/espacos/:espaco/moderacao` | `{acao: bloquear, motivo}` (3–300 caracteres) tira o espaço da vitrine (`pausado`; arquivado fica arquivado), derruba a aprovação e trava o reenvio pela dona. `{acao: liberar}` só destrava — o espaço segue pausado e, para voltar, passa de novo pela curadoria. 404: espaço de outra loja, ou liberar sem bloqueio. Evento `espaco_bloqueado`/`espaco_liberado` no histórico. |
 
 **Candidatura** (sessão da conta, sem o papel `loja`): 401 sem sessão.
 
 | Método | Rota | O que faz |
 |---|---|---|
-| GET | `/conta/loja/candidatura` | `{candidatura: null \| {id, slug, nome, status, motivo_status, candidatura_em, recusada_em, aprovada}}`. |
-| POST | `/conta/loja/candidatura` | `{nome, documento, telefone, cidade, uf, razao_social?, email?, descricao?}` → 201. Cria a loja em `rascunho` com o endereço sugerido do nome (sufixo `-2`, `-3`… se já usado), **sem** o papel `loja`. 409 se a conta já tem loja ou candidatura; 403 para conta suspensa ou a conta própria. Limitador por IP. |
+| GET | `/conta/loja/candidatura` | `{candidatura: null \| {id, slug, nome, status, motivo_status, candidatura_em, recusada_em, modalidade_solicitada, modalidade, aprovada}}`. |
+| POST | `/conta/loja/candidatura` | `{nome, documento, telefone, cidade, uf, modalidade: taxa\|mensal\|anual, razao_social?, email?, descricao?}` → 201. A modalidade é obrigatória (400) e fica como pedida (`modalidade_solicitada`) até o Admin aprovar. Cria a loja em `rascunho` com o endereço sugerido do nome (sufixo `-2`, `-3`… se já usado), **sem** o papel `loja`. 409 se a conta já tem loja ou candidatura; 403 para conta suspensa ou a conta própria. Limitador por IP. |
 
-**Dona da loja** (sessão da conta com o papel `loja`; só a própria loja — nenhum id vem da requisição): 401 sem sessão, 403 `{candidatura}` se a conta só tem candidatura (ainda não aprovada ou recusada), 404 se a conta não tem loja.
+**Dona da loja** (sessão da conta com o papel `loja`; só a própria loja — nenhum id vem da requisição): 401 sem sessão, 403 `{candidatura}` se a conta só tem candidatura (ainda não aprovada ou recusada), 404 se a conta não tem loja. **Gate de pagamento:** com a loja em `aguardando_pagamento` (ou `encerrada`), toda rota que configura (PATCH do perfil, logo, espaços, foto, formatos) responde 409 `{erro, status}`; ler a ficha e os contatos continua livre.
 
 | Método | Rota | O que faz |
 |---|---|---|
-| GET | `/conta/loja` | A ficha da própria loja, com a `situacao`. |
+| GET | `/conta/loja` | A ficha da própria loja, com a `situacao`, as `condicoes` e, em cada espaço, o estado da curadoria (`status`, `enviado_em`, `aprovado_em`, `revisao_motivo`). |
 | PATCH | `/conta/loja` | Edita o perfil (nome, descrição, cor, e-mail, telefone, cidade/UF). Razão social e documento só enquanto a loja está em `rascunho`; depois, só o Admin. O endereço (`slug`) não muda. |
 | POST | `/conta/loja/logo` | Upload da logo (multipart). |
-| POST | `/conta/loja/espacos` | Cria espaço `{slug, nome, tipo, cidade, uf, endereco?, bairro?, latitude?+longitude?, medidas?, fluxo_estimado_mensal?, preco?+periodo_preco?, disponibilidade?, beneficios?, status?}`. Preço e período vão juntos (ou "sob consulta"). `disponibilidade`: `disponivel` (padrão), `parcialmente_lotado`, `temporariamente_indisponivel`, `indisponivel` — o selo da vitrine, independente da publicação. `beneficios`: lista (ou texto, um por linha) de até 12 itens de 2 a 120 caracteres. |
-| PATCH | `/conta/loja/espacos/:espaco` | Altera o espaço (inclusive `status`). Espaço bloqueado pelo Admin → `status: publicado` dá 409 (o banco também recusa: CHECK `lojas_espacos_bloqueado_fora_da_vitrine`); os outros campos ela edita. |
-| POST | `/conta/loja/espacos/:espaco/foto` | Upload da foto do espaço (multipart). 404 para espaço de outra loja — nada é gravado. |
-| POST | `/conta/loja/espacos/:espaco/formatos` | Formato/pacote de exibição `{nome, duracao_segundos?, frequencia_exibicoes?, preco?+periodo?, sob_consulta?}` → 201. `frequencia_exibicoes` é por hora. Sob consulta descarta preço e período. Até 20 por espaço (409). |
-| PATCH | `/conta/loja/formatos/:formato` | Edição parcial (o formato inteiro é conferido de novo). 404 para formato de outra loja. |
-| DELETE | `/conta/loja/formatos/:formato` | Remove. O pedido que já o citou guarda o nome (`formato_nome`). |
+| POST | `/conta/loja/espacos` | Cria espaço `{slug, nome, tipo, cidade, uf, endereco?, bairro?, latitude?+longitude?, medidas?, fluxo_estimado_mensal?, preco?+periodo_preco?, disponibilidade?, beneficios?, status?}`. `status: publicado` ou `pendente_aprovacao` = **enviar para aprovação** (o espaço nasce em `pendente_aprovacao`); sem isso, `rascunho`. Preço e período vão juntos (ou "sob consulta"). Coordenadas com até 6 casas. `disponibilidade`: `disponivel` (padrão), `parcialmente_lotado`, `temporariamente_indisponivel`, `indisponivel` — o selo da vitrine, independente da publicação. `beneficios`: lista (ou texto, um por linha) de até 12 itens de 2 a 120 caracteres. |
+| PATCH | `/conta/loja/espacos/:espaco` | Altera o espaço. `status` aceita `rascunho`, `pendente_aprovacao`/`publicado` (enviar — vira `publicado` direto só um espaço pausado com aprovação vigente), `pausado` (só de `publicado`) e `arquivado`. Mudança crítica (nome, tipo, endereço, bairro, cidade/UF, coordenadas, preço) num espaço aprovado derruba a aprovação e, se ele estava na vitrine, o põe de volta na fila: a resposta traz `revisao_exigida: true`. Espaço bloqueado pelo Admin → enviar dá 409 (o banco também recusa: CHECK `lojas_espacos_bloqueado_fora_da_vitrine`); os outros campos ela edita. |
+| POST | `/conta/loja/espacos/:espaco/foto` | Upload da foto do espaço (multipart) → `{url, revisao_exigida}`: foto nova num espaço aprovado volta para a fila. 404 para espaço de outra loja — nada é gravado. |
+| POST | `/conta/loja/espacos/:espaco/formatos` | Formato/pacote de exibição `{nome, duracao_segundos?, frequencia_exibicoes?, preco?+periodo?, sob_consulta?}` → 201 (com `revisao_exigida`). `frequencia_exibicoes` é por hora. Sob consulta descarta preço e período. Até 20 por espaço (409). |
+| PATCH | `/conta/loja/formatos/:formato` | Edição parcial (o formato inteiro é conferido de novo), com `revisao_exigida`. 404 para formato de outra loja. |
+| DELETE | `/conta/loja/formatos/:formato` | Remove → `{ok, revisao_exigida}`. O pedido que já o citou guarda o nome (`formato_nome`). Criar, editar ou remover formato de espaço aprovado o põe de volta na fila. |
 | GET | `/conta/loja/contatos` | Contatos recebidos (com `lido_em`, `respondido_em` e `formato_nome`). |
 | POST | `/conta/loja/contatos/:contato/lido` | Marca como lido. |
 | POST | `/conta/loja/contatos/:contato/respondido` | Marca como respondido (e lido). |
 
-**Vitrine pública** (sem login; só loja `ativa` com assinatura ativa, vigente e em dia, de conta não suspensa nem excluída; só espaço `publicado` e sem bloqueio do Admin):
+**Vitrine pública** (sem login; só loja `ativa` de conta não suspensa nem excluída e — no contrato — com assinatura ativa, vigente e em dia (por taxa não há contrato); só espaço `publicado` — aprovado pela curadoria — e sem bloqueio do Admin):
 
 | Método | Rota | O que faz |
 |---|---|---|
 | GET | `/marketplace/api/estado` | `{ativo}` — responde mesmo com a chave desligada. |
-| GET | `/marketplace/api/espacos?cidade=&tipo=` | Cards enxutos dos espaços publicados das lojas visíveis (até 500): `slug, nome, tipo, cidade, uf, foto_url, disponibilidade, nota, avaliacoes_total, novo, loja_slug, loja_nome, loja_logo`. Sem avaliação aprovada: `nota: 5`, `novo: true` ("5,0 · Novo"). 400 com tipo inválido. |
+| GET | `/marketplace/api/espacos?cidade=&uf=&tipo=&disponibilidade=&q=&ordem=` | Cards enxutos dos espaços publicados das lojas visíveis (até 500): `slug, nome, tipo, cidade, uf, foto_url, disponibilidade, nota, avaliacoes_total, novo, loja_slug, loja_nome, loja_logo`. Sem avaliação aprovada: `nota: 5`, `novo: true` ("5,0 · Novo"). `cidade` sem diferença de caixa; `disponibilidade` uma das quatro ou `com_vaga` (disponível ou parcialmente lotado); `q` busca no nome do espaço, bairro, cidade e nome da loja (até 80; `%` e `_` são texto); `ordem`: `recentes` (padrão — aprovados por último primeiro), `avaliados` (média das aprovadas; sem avaliação vai para o fim) ou `cidade`. 400 com tipo, disponibilidade, UF ou ordem inválidos. |
+| GET | `/marketplace/api/filtros` | `{cidades: [{cidade, uf, total}], tipos: [{tipo, total}]}` — só o que está na vitrine hoje (as opções do filtro). |
 | GET | `/marketplace/api/lojas/:slug` | A loja e os cards dos espaços publicados dela. 404 fora da vitrine. |
 | GET | `/marketplace/api/lojas/:slug/espacos/:espaco` | `{loja, espaco, avaliacoes}`: o espaço inteiro (descrição, endereço, coordenadas, medidas, preço de referência, benefícios, disponibilidade, nota) com os formatos, e as 30 avaliações APROVADAS mais recentes (`nota, comentario, autor, criado_em`). 404 fora da vitrine. |
-| POST | `/marketplace/api/lojas/:slug/espacos/:espaco/avaliacoes` | `{nota 1–5, autor (2–80), comentario?}` → 201 `{status: 'pendente'}`. Só aparece e conta na média depois de aprovada pelo Admin. Limitador por IP. |
-| POST | `/marketplace/api/lojas/:slug/contato` | `{nome, email, mensagem, telefone?, periodo_desejado?, espaco?, formato?}` → 201. `formato` (id) exige `espaco` e precisa ser dele (404). Limitador por IP (`limiteTentativas`). 404 se a loja ou o espaço não estão na vitrine. Guardado 12 meses (expurgo de hora em hora). |
+| POST | `/marketplace/api/lojas/:slug/espacos/:espaco/avaliacoes` | `{nota 1–5, autor (2–80), comentario?}` → 201 `{status: 'pendente'}`. Só aparece e conta na média depois de aprovada pelo Admin. O mesmo nome no mesmo espaço em 24 h → 409. Limitador por IP. Campo isca `site`: preenchido, 201 sem gravar nada. |
+| POST | `/marketplace/api/lojas/:slug/contato` | `{nome, email, mensagem, telefone?, periodo_desejado?, espaco?, formato?}` → 201. `formato` (id) exige `espaco` e precisa ser dele (404). Limitador por IP (`limiteTentativas`: toda requisição conta, 10 por 15 min por IP nesta rota). O mesmo e-mail e mensagem para a mesma loja em 10 minutos → 409 ("já foi enviado"). Campo isca `site`: preenchido, 201 sem gravar nada. 404 se a loja ou o espaço não estão na vitrine. Guardado 12 meses (expurgo de hora em hora). |
 
 **Páginas** (HTML sem build, `Cache-Control: no-store`, sem script/estilo inline):
 
 | Rota | O que é |
 |---|---|
-| `/marketplace` | Vitrine geral, filtros de cidade e tipo (`?cidade=&tipo=`). Layout `publico`. |
-| `/loja/:slug` | Página da loja: cor e logo dela, cards dos espaços, formulário de contato geral. Título e descrição já no HTML (escapados). 404 do site quando a loja não está na vitrine. |
-| `/loja/:slug/:espaco` | Página do espaço: foto, logo da loja, estrelas, selo, descrição, formatos ("Quero este"), benefícios, mapa (link), avaliações aprovadas e o formulário de avaliação; pedido de orçamento já ligado ao espaço e ao formato. Título, descrição, `og:image` (foto do Storage) e `canonical` no HTML. 404 do site fora da vitrine. |
+| `/marketplace` | Vitrine geral: busca, filtros de cidade/UF, tipo e disponibilidade, ordem — tudo no endereço (`?q=&cidade=&uf=&tipo=&disponibilidade=&ordem=`) — e estados vazios (vitrine vazia ou filtro sem resultado, com "Limpar filtros"). Layout `publico`. |
+| `/loja/:slug` | Página da loja: cor e logo dela, cards dos espaços, "Compartilhar"/"Copiar link", formulário de contato geral. Título, descrição, `og:title`, `og:description`, `og:image` (foto de espaço, logo da loja ou a marca da Mostraí — só `https`), `twitter:card` e `canonical` no HTML (escapados). 404 do site quando a loja não está na vitrine. |
+| `/loja/:slug/:espaco` | Página do espaço: foto, logo da loja, estrelas (com o aviso da nota inicial), selo, descrição, formatos ("Quero este"), benefícios, mapa (link), avaliações aprovadas e o formulário de avaliação; pedido de orçamento já ligado ao espaço e ao formato; "Compartilhar"/"Copiar link". Título, descrição, `og:*` (a foto do espaço, a logo da loja ou a marca) e `canonical` no HTML. 404 do site fora da vitrine. |
 | `/anunciante/criar-loja` | "Criar minha loja": sem sessão, leva a criar conta ou entrar; com sessão, o formulário da candidatura ou o andamento dela (em análise, aprovada, recusada com motivo). Layout `publico`. |
-| `/anunciante/minha-loja` | Painel da dona (layout `conta`; aba "Minha loja" aparece para quem tem o papel `loja`): contrato e avisos, espaços (disponibilidade no card, benefícios, formatos), pedidos de orçamento, perfil. |
-| `/admin/#lojas/lojas`, `#lojas/candidaturas`, `#lojas/planos`, `#lojas/moderacao`, `#lojas/avaliacoes` | Admin → Lojas (o item só aparece com a chave ligada; Candidaturas e Avaliações com contador). |
+| `/anunciante/minha-loja` | Painel da dona (layout `conta`; aba "Minha loja" aparece para quem tem o papel `loja`): avisos (pagamento, ajustes pedidos, pedidos não lidos), modalidade e condições, contrato, espaços (status da curadoria, "Enviar para aprovação", disponibilidade no card, benefícios, formatos), pedidos de orçamento, perfil. Aguardando pagamento: só leitura. |
+| `/admin/#lojas/lojas`, `#lojas/candidaturas`, `#lojas/espacos`, `#lojas/planos`, `#lojas/moderacao`, `#lojas/avaliacoes` | Admin → Lojas (o item só aparece com a chave ligada; Candidaturas, Espaços pendentes e Avaliações com contador). |

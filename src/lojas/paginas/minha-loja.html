@@ -23,6 +23,8 @@
         <div id="situacaoLoja" aria-live="polite">
           <div class="loja-situacao"><p class="u-dim u-m-0">Carregando sua loja...</p></div>
         </div>
+        <div id="avisosLoja" aria-live="polite"></div>
+        <p class="form-msg" id="msgPainel" role="status" aria-live="polite"></p>
       </div>
     </section>
 
@@ -36,6 +38,8 @@
             </div>
             <button type="button" class="btn primary mini" id="btnNovoEspaco">Novo espaço</button>
           </div>
+          <p class="u-dim u-fs-78">Cada espaço passa pela aprovação da Mostraí antes de entrar na vitrine. Depois de aprovado, mudar nome, tipo, endereço, foto, preço ou formatos pede nova aprovação.</p>
+          <p class="aviso-trava" id="avisoTrava" hidden></p>
           <div id="listaEspacos"><p class="empty-state">Carregando...</p></div>
         </section>
 
@@ -43,7 +47,7 @@
           <div class="section-heading compact-heading">
             <div>
               <p class="section-eyebrow">Interessados</p>
-              <h2 id="tituloContatos">Pedidos de orçamento</h2>
+              <h2 id="tituloContatos">Pedidos de orçamento <span class="badge badge-pendente" id="contadorContatos" hidden></span></h2>
             </div>
             <p>Quem escreveu pela vitrine. A resposta é sua, por e-mail ou telefone.</p>
           </div>
@@ -106,6 +110,7 @@
         <button type="button" class="modal-x" data-fechar aria-label="Fechar">×</button>
       </div>
       <div class="dlg-espaco-corpo">
+        <p class="aviso-trava" id="avisoRevisao" hidden>Espaço aprovado: mudar nome, tipo, endereço, coordenadas ou preço manda o espaço de volta para a aprovação da Mostraí (ele sai da vitrine até a revisão). Descrição, benefícios, medidas, fluxo e disponibilidade mudam na hora.</p>
         <div class="field-row">
           <div class="u-col-2"><label for="eNome">Nome</label><input id="eNome" name="nome" maxlength="80" required placeholder="Ex.: Painel de LED da Av. Central"></div>
           <div class="u-col"><label for="eTipo">Tipo</label><select id="eTipo" name="tipo" required></select></div>

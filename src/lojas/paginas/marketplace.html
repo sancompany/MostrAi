@@ -15,6 +15,7 @@
   <meta property="og:description" content="Telas, painéis de LED, totens e outdoors à venda direto com quem tem o espaço.">
   <meta property="og:url" content="https://mostrai.sancocore.com.br/marketplace">
   <meta property="og:image" content="https://mostrai.sancocore.com.br/img/logo-mostrai-full.png">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/vitrine/vitrine.css">
   <link rel="canonical" href="https://mostrai.sancocore.com.br/marketplace">
@@ -34,14 +35,37 @@
 
     <section class="tight vitrine-secao">
       <div class="wrap">
-        <form class="vitrine-filtros" id="filtros" aria-label="Filtrar espaços">
+        <form class="vitrine-filtros" id="filtros" role="search" aria-label="Buscar e filtrar espaços">
+          <div class="vitrine-busca">
+            <label for="filtroBusca">Buscar</label>
+            <input id="filtroBusca" name="q" type="search" maxlength="80" placeholder="Nome do espaço, bairro, cidade ou loja" autocomplete="off">
+          </div>
           <div>
             <label for="filtroCidade">Cidade</label>
             <select id="filtroCidade" name="cidade"><option value="">Todas as cidades</option></select>
           </div>
           <div>
-            <label for="filtroTipo">Tipo de espaço</label>
+            <label for="filtroTipo">Tipo de mídia</label>
             <select id="filtroTipo" name="tipo"><option value="">Todos os tipos</option></select>
+          </div>
+          <div>
+            <label for="filtroDisp">Disponibilidade</label>
+            <select id="filtroDisp" name="disponibilidade">
+              <option value="">Qualquer</option>
+              <option value="com_vaga">Com vaga (disponível ou parcialmente lotado)</option>
+              <option value="disponivel">Só disponíveis</option>
+              <option value="parcialmente_lotado">Parcialmente lotado</option>
+              <option value="temporariamente_indisponivel">Temporariamente indisponível</option>
+              <option value="indisponivel">Indisponível</option>
+            </select>
+          </div>
+          <div>
+            <label for="filtroOrdem">Ordenar por</label>
+            <select id="filtroOrdem" name="ordem">
+              <option value="recentes">Mais recentes</option>
+              <option value="avaliados">Melhor avaliados</option>
+              <option value="cidade">Cidade (A–Z)</option>
+            </select>
           </div>
         </form>
         <p class="vitrine-contagem u-dim" id="contagem" aria-live="polite"></p>

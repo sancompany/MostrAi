@@ -1,67 +1,117 @@
-// /marketplace — vitrine geral: só espaços publicados de lojas que estão na
-// vitrine (ativa, contrato vigente e em dia — a regra é do servidor,
-// GET /marketplace/api/espacos). Filtro por cidade e tipo.
+// /marketplace — vitrine geral: só espaços publicados (aprovados pela
+// Mostraí) de lojas que estão na vitrine. A regra é do servidor
+// (GET /marketplace/api/espacos). Busca por nome/bairro/cidade/loja, filtros
+// de cidade/UF, tipo e disponibilidade, e ordem — tudo no endereço
+// (?q=&cidade=&uf=&tipo=&disponibilidade=&ordem=): o link compartilhado abre
+// filtrado.
 (() => {
   const V = window.VITRINE;
-  const grid = document.getElementById('espacos');
-  const contagem = document.getElementById('contagem');
-  const selCidade = document.getElementById('filtroCidade');
-  const selTipo = document.getElementById('filtroTipo');
+  const $ = (id) => document.getElementById(id);
+  const grid = $('espacos');
+  const contagem = $('contagem');
+  const form = $('filtros');
   const esc = (v) => window.esc(v ?? '');
 
-  selTipo.insertAdjacentHTML(
+  $('filtroTipo').insertAdjacentHTML(
     'beforeend',
     Object.entries(V.TIPOS)
       .map(([valor, rotulo]) => `<option value="${valor}">${esc(rotulo)}</option>`)
       .join(''),
   );
 
-  // Filtro pela URL (?cidade=&tipo=): o link compartilhado abre filtrado.
+  // Estado inicial: o que veio no endereço.
   const url = new URL(window.location.href);
-  selTipo.value = url.searchParams.get('tipo') || '';
+  const pedido = Object.fromEntries(url.searchParams);
+  $('filtroBusca').value = pedido.q || '';
+  $('filtroTipo').value = pedido.tipo || '';
+  $('filtroDisp').value = pedido.disponibilidade || '';
+  $('filtroOrdem').value = pedido.ordem || 'recentes';
 
-  let todos = [];
-  function desenhar() {
-    const cidade = selCidade.value;
-    const tipo = selTipo.value;
-    const lista = todos.filter((e) => (!cidade || e.cidade === cidade) && (!tipo || e.tipo === tipo));
-    const q = new URLSearchParams();
-    if (cidade) q.set('cidade', cidade);
-    if (tipo) q.set('tipo', tipo);
-    history.replaceState(null, '', `/marketplace${q.toString() ? `?${q}` : ''}`);
-    contagem.textContent = todos.length
-      ? `${lista.length} ${lista.length === 1 ? 'espaço' : 'espaços'}${cidade || tipo ? ' com esse filtro' : ''}`
-      : '';
-    if (!todos.length) {
-      grid.innerHTML = '<p class="empty-state">Ainda não há espaços no Marketplace. Volte em breve.</p>';
-      return;
-    }
-    grid.innerHTML = lista.length
-      ? lista.map((e) => V.cartao(e, { loja: true })).join('')
-      : '<p class="empty-state">Nenhum espaço com esse filtro. Tente outra cidade ou tipo.</p>';
+  let algumEspaco = null; // a vitrine tem algum espaço (sem filtro)?
+  let geracao = 0;
+
+  function filtros() {
+    const [cidade, uf] = ($('filtroCidade').value || '|').split('|');
+    const f = {
+      q: $('filtroBusca').value.trim(),
+      cidade,
+      uf,
+      tipo: $('filtroTipo').value,
+      disponibilidade: $('filtroDisp').value,
+      ordem: $('filtroOrdem').value,
+    };
+    return Object.fromEntries(Object.entries(f).filter(([k, v]) => v && !(k === 'ordem' && v === 'recentes')));
   }
 
-  fetch(`${API_BASE_URL}/marketplace/api/espacos`)
-    .then((r) => {
+  function vazio(filtrado) {
+    if (!filtrado && algumEspaco === false) {
+      return '<div class="empty-state vitrine-vazio"><p><b>Ainda não há espaços no Marketplace.</b></p><p>As lojas estão chegando. Tem espaços de publicidade? <a href="/anunciante/criar-loja">Crie a sua loja</a>.</p></div>';
+    }
+    return `<div class="empty-state vitrine-vazio"><p><b>Nenhum espaço com esse filtro.</b></p>
+      <p>Tente outra cidade, outro tipo ou menos palavras na busca.</p>
+      <button type="button" class="btn ghost mini" id="limparFiltros">Limpar filtros</button></div>`;
+  }
+
+  async function carregar() {
+    const f = filtros();
+    const q = new URLSearchParams(f);
+    history.replaceState(null, '', `/marketplace${q.toString() ? `?${q}` : ''}`);
+    const minha = ++geracao;
+    grid.setAttribute('aria-busy', 'true');
+    try {
+      const r = await fetch(`${API_BASE_URL}/marketplace/api/espacos?${q}`);
       if (!r.ok) throw new Error(`resposta ${r.status}`);
-      return r.json();
-    })
-    .then((lista) => {
-      todos = Array.isArray(lista) ? lista : [];
-      const cidades = [...new Set(todos.map((e) => e.cidade))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
-      selCidade.insertAdjacentHTML(
-        'beforeend',
-        cidades.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join(''),
-      );
-      const pedida = url.searchParams.get('cidade');
-      if (pedida && cidades.includes(pedida)) selCidade.value = pedida;
-      desenhar();
-    })
-    .catch(() => {
+      const lista = await r.json();
+      if (minha !== geracao) return; // chegou uma resposta mais nova
+      const filtrado = Object.keys(f).some((k) => k !== 'ordem');
+      contagem.textContent = lista.length
+        ? `${lista.length} ${lista.length === 1 ? 'espaço' : 'espaços'}${filtrado ? ' com esse filtro' : ''}`
+        : '';
+      grid.innerHTML = lista.length ? lista.map((e) => V.cartao(e)).join('') : vazio(filtrado);
+    } catch {
+      if (minha !== geracao) return;
       grid.innerHTML =
         '<p class="empty-state">Não foi possível carregar os espaços agora. Tente de novo em instantes.</p>';
+    } finally {
+      if (minha === geracao) grid.removeAttribute('aria-busy');
+    }
+  }
+
+  // Opções de cidade: só as que têm espaço na vitrine hoje.
+  fetch(`${API_BASE_URL}/marketplace/api/filtros`)
+    .then((r) => (r.ok ? r.json() : { cidades: [], tipos: [] }))
+    .catch(() => ({ cidades: [], tipos: [] }))
+    .then(({ cidades = [] }) => {
+      algumEspaco = cidades.length > 0;
+      $('filtroCidade').insertAdjacentHTML(
+        'beforeend',
+        cidades
+          .map(
+            (c) => `<option value="${esc(`${c.cidade}|${c.uf}`)}">${esc(`${c.cidade}/${c.uf}`)} (${c.total})</option>`,
+          )
+          .join(''),
+      );
+      if (pedido.cidade) $('filtroCidade').value = `${pedido.cidade}|${pedido.uf || ''}`;
+      if ($('filtroCidade').selectedIndex < 0) $('filtroCidade').value = '';
+      carregar();
     });
 
-  selCidade.addEventListener('change', desenhar);
-  selTipo.addEventListener('change', desenhar);
+  let espera = null;
+  $('filtroBusca').addEventListener('input', () => {
+    clearTimeout(espera);
+    espera = setTimeout(carregar, 300);
+  });
+  for (const id of ['filtroCidade', 'filtroTipo', 'filtroDisp', 'filtroOrdem'])
+    $(id).addEventListener('change', carregar);
+  form.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    clearTimeout(espera);
+    carregar();
+  });
+  grid.addEventListener('click', (ev) => {
+    if (!ev.target.closest('#limparFiltros')) return;
+    form.reset();
+    $('filtroOrdem').value = 'recentes';
+    carregar();
+  });
 })();
