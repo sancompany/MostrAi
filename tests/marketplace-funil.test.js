@@ -681,7 +681,7 @@ async function subirApp({ core = false } = {}) {
   };
   const pagina = async (caminho) => {
     const r = await fetch(`${base}${caminho}`);
-    return { status: r.status, html: await r.text() };
+    return { status: r.status, html: await r.text(), cache: r.headers.get('cache-control') };
   };
   const subir = async (caminho, buffer, nome, cabecalhos = {}) => {
     const form = new FormData();
@@ -922,6 +922,28 @@ test('prévia de link: /loja/<slug> e /loja/<slug>/<espaco> com og:title, og:des
     // Loja esperando o pagamento não tem página.
     const g = await lojaAguardandoPagamento('mensal');
     assert.strictEqual((await app.pagina(`/loja/${g.slug}`)).status, 404);
+  } finally {
+    await app.fechar();
+  }
+});
+
+test('páginas do Marketplace: todo HTML sai com no-store e no-transform (a borda não injeta script — decisão D6)', async () => {
+  process.env.MARKETPLACE_ATIVO = '1';
+  const app = await subirApp();
+  try {
+    const { slug, lojaId } = await lojaPorTaxa();
+    await publicar(lojaId, ESPACO('d6-1'));
+    for (const caminho of [
+      '/marketplace',
+      '/anunciante/minha-loja',
+      '/anunciante/criar-loja',
+      `/loja/${slug}`,
+      `/loja/${slug}/d6-1`,
+    ]) {
+      const p = await app.pagina(caminho);
+      assert.strictEqual(p.status, 200, caminho);
+      assert.strictEqual(p.cache, 'no-store, no-transform', caminho);
+    }
   } finally {
     await app.fechar();
   }

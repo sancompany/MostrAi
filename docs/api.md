@@ -510,7 +510,7 @@ JSON é ignorada.
 | POST | `/marketplace/api/lojas/:slug/espacos/:espaco/avaliacoes` | `{nota 1–5, autor (2–80), comentario?}` → 201 `{status: 'pendente'}`. Só aparece e conta na média depois de aprovada pelo Admin. O mesmo nome no mesmo espaço em 24 h → 409. Limitador por IP. Campo isca `site`: preenchido, 201 sem gravar nada. |
 | POST | `/marketplace/api/lojas/:slug/contato` | `{nome, email, mensagem, telefone?, periodo_desejado?, espaco?, formato?}` → 201. `formato` (id) exige `espaco` e precisa ser dele (404). Limitador por IP (`limiteTentativas`: toda requisição conta, 10 por 15 min por IP nesta rota). O mesmo e-mail e mensagem para a mesma loja em 10 minutos → 409 ("já foi enviado"). Campo isca `site`: preenchido, 201 sem gravar nada. 404 se a loja ou o espaço não estão na vitrine. Guardado 12 meses (expurgo de hora em hora). |
 
-**Páginas** (HTML sem build, `Cache-Control: no-store`, sem script/estilo inline):
+**Páginas** (HTML sem build, `Cache-Control: no-store, no-transform` — a borda não injeta script, decisão D6 —, sem script/estilo inline):
 
 | Rota | O que é |
 |---|---|
