@@ -13,3 +13,13 @@
 .lojas-eventos { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: .9rem; }
 .lojas-contas { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 4px; max-height: 220px; overflow: auto; }
 .lojas-contas .btn-linha { width: 100%; text-align: left; }
+
+/* Candidaturas (migration 125): um card por empresa, com os dados para conferir. */
+.lojas-candidaturas { display: grid; gap: 14px; }
+.lojas-candidatura { display: grid; gap: 10px; }
+.lojas-candidatura-topo { display: flex; gap: 10px; align-items: baseline; justify-content: space-between; flex-wrap: wrap; }
+.lojas-dados { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px 18px; margin: 0; }
+.lojas-dados dt { font-size: .75rem; text-transform: uppercase; letter-spacing: .05em; color: var(--text-dim); }
+.lojas-dados dd { margin: 2px 0 0; font-weight: 600; word-break: break-word; }
+.lojas-candidatura-desc { margin: 0; white-space: pre-line; }
+.lojas-candidatura.card { max-width: none; margin: 0; }

@@ -116,3 +116,89 @@
 @media (max-width: 767px) {
   .dlg-espaco-corpo input, .dlg-espaco-corpo select, .dlg-espaco-corpo textarea { font-size: 16px; }
 }
+
+/* ---------- refinamentos do Modo Vitrine (migration 125) ---------- */
+/* Card enxuto: o card inteiro é o link para a página do espaço. */
+.espaco-card-enxuto { padding: 0; overflow: hidden; transition: box-shadow .15s, transform .15s; }
+.espaco-card-enxuto:hover { box-shadow: 0 6px 22px rgba(15, 23, 42, .12); transform: translateY(-1px); }
+.espaco-card-link { display: flex; flex-direction: column; gap: 8px; padding: 0 0 14px; color: inherit; text-decoration: none; height: 100%; }
+.espaco-card-link:focus-visible { outline: 3px solid var(--brand); outline-offset: -3px; border-radius: var(--radius); }
+.espaco-card-enxuto .ponto-card-media { margin: 0; width: 100%; border-radius: 0; }
+.espaco-card-enxuto h4 { margin: 0 14px; font-size: 1.05rem; line-height: 1.3; }
+.espaco-card-linha { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 14px; }
+.pagina-espaco .espaco-card-linha { margin: 4px 0 10px; }
+
+/* Logo da loja dona, sobre a foto. */
+.card-loja-logo {
+  position: absolute; left: 10px; bottom: 10px; width: 42px; height: 42px; border-radius: 10px;
+  background: #fff; border: 2px solid #fff; box-shadow: 0 2px 8px rgba(15, 23, 42, .25);
+  display: flex; align-items: center; justify-content: center; overflow: hidden;
+}
+.card-loja-logo img { width: 100%; height: 100%; object-fit: contain; }
+.card-loja-inicial { font-weight: 800; color: var(--brand); font-size: 1.1rem; }
+
+/* Estrelas e selo de disponibilidade. */
+.estrelas { font-size: .9rem; font-weight: 700; color: var(--text); white-space: nowrap; }
+.estrelas [aria-hidden="true"] { color: #d97706; }
+.selo-disp { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: .75rem; font-weight: 700; }
+.disp-ok { background: rgba(22, 163, 74, .12); color: #0f5c2e; }
+.disp-parcial { background: rgba(217, 119, 6, .14); color: #7c3d00; }
+.disp-temp { background: rgba(100, 116, 139, .14); color: #334155; }
+.disp-indisp { background: rgba(220, 38, 38, .1); color: #991b1b; }
+
+/* Página do espaço. */
+.loja-migalha { font-size: .9rem; margin-bottom: 16px; display: flex; gap: 6px; flex-wrap: wrap; }
+.espaco-detalhe-topo { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 26px; align-items: start; }
+.espaco-detalhe-foto { position: relative; aspect-ratio: 16 / 9; border-radius: var(--radius); overflow: hidden; background: var(--bg-alt); }
+.espaco-detalhe-foto img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.espaco-detalhe-foto .card-loja-logo { width: 56px; height: 56px; left: 14px; bottom: 14px; }
+.espaco-onde { margin: 0 0 4px; }
+.espaco-medidas { margin: 0 0 12px; font-size: .92rem; }
+.espaco-medidas:empty { display: none; }
+.espaco-detalhe-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 32px; align-items: start; }
+.espaco-detalhe-grid .loja-subtitulo { margin-top: 22px; }
+.espaco-detalhe-grid > div > .loja-subtitulo:first-child { margin-top: 0; }
+.espaco-texto { white-space: pre-line; margin: 0; }
+.lista-formatos, .lista-beneficios, .lista-avaliacoes { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.formato-item {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; align-items: center;
+  background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px;
+}
+.formato-item div { display: flex; flex-direction: column; gap: 2px; }
+.formato-item .u-dim { font-size: .85rem; }
+.formato-preco { font-weight: 700; white-space: nowrap; }
+.lista-beneficios li { position: relative; padding-left: 24px; }
+.lista-beneficios li::before { content: "✓"; position: absolute; left: 0; color: var(--ok); font-weight: 800; }
+.avaliacao-item { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; }
+.avaliacao-topo { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 4px; }
+.avaliacao-topo .u-dim { margin-left: auto; font-size: .85rem; }
+.avaliar-caixa { margin-top: 14px; }
+.avaliar-caixa summary { cursor: pointer; font-weight: 700; }
+.avaliar-caixa form { display: grid; gap: 12px; margin-top: 12px; }
+.nota-escolha { border: none; padding: 0; margin: 0; display: flex; gap: 14px; flex-wrap: wrap; }
+.nota-escolha legend { font-size: .85rem; color: var(--text-dim); margin-bottom: 6px; padding: 0; }
+.nota-escolha label { display: inline-flex; gap: 6px; align-items: center; font-weight: 600; }
+@media (max-width: 899px) {
+  .espaco-detalhe-topo, .espaco-detalhe-grid { grid-template-columns: 1fr; gap: 18px; }
+}
+@media (max-width: 599px) {
+  .formato-item { grid-template-columns: minmax(0, 1fr) auto; }
+  .formato-item .btn { grid-column: 1 / -1; justify-self: start; }
+}
+
+/* Painel: disponibilidade no card e o diálogo dos formatos. */
+.espaco-disp-campo { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: .85rem; color: var(--text-dim); }
+.espaco-disp-campo select { padding: 6px 8px; font: inherit; border: 1px solid var(--border); border-radius: var(--radius-campo); background: #fff; }
+.lista-formatos-painel { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.lista-formatos-painel li { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; border: 1px solid var(--border); border-radius: var(--radius-campo); padding: 8px 10px; }
+.lista-formatos-painel li > span:first-child { flex: 1 1 240px; min-width: 0; }
+.lista-formatos-painel li > .espaco-acoes { flex: none; padding-top: 0; }
+.espaco-gestao .espaco-card-linha { margin: 0; }
+.formato-form { display: grid; gap: 10px; border-top: 1px solid var(--border); padding-top: 12px; }
+.formato-form .linha-check { display: flex; gap: 8px; align-items: center; }
+.formato-form .linha-check input { width: auto; }
+
+/* Criar minha loja. */
+.criar-loja { padding: 28px 0 40px; }
+.criar-loja .card { max-width: 720px; }
+.criar-loja-estado { max-width: 720px; }

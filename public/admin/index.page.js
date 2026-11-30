@@ -812,8 +812,20 @@ const MODULOS = [
     oculto: true,
     abas: [
       { id: 'lojas', nome: 'Lojas', render: (el, resto) => window.renderLojasLista(el, resto) },
+      {
+        id: 'candidaturas',
+        nome: 'Candidaturas',
+        fila: 'lojas_candidaturas',
+        render: (el) => window.renderLojasCandidaturas(el),
+      },
       { id: 'planos', nome: 'Planos de loja', render: (el) => window.renderLojasPlanos(el) },
       { id: 'moderacao', nome: 'Moderação', render: (el) => window.renderLojasModeracao(el) },
+      {
+        id: 'avaliacoes',
+        nome: 'Avaliações',
+        fila: 'lojas_avaliacoes',
+        render: (el) => window.renderLojasAvaliacoes(el),
+      },
     ],
   },
   { id: 'midiamostrai', nome: 'Mídia Mostraí', destaque: true, render: renderMidiaMostrai },
@@ -828,6 +840,9 @@ const SUBTITULOS = {
   'lojas/lojas': 'Lojas do Marketplace: contrato com a Mostraí, pagamentos, espaços e pedidos de orçamento.',
   'lojas/planos': 'Planos de loja (Mensal e Anual+). O contrato copia o plano: mudar aqui não muda contrato assinado.',
   'lojas/moderacao': 'Espaços de todas as lojas. Bloquear tira da vitrine até você liberar.',
+  'lojas/candidaturas':
+    'Empresas que pediram uma loja pela Home. Aprovar ativa a loja, libera o painel e cria o contrato.',
+  'lojas/avaliacoes': 'Avaliações dos espaços. Só a aprovada aparece na página e entra na média.',
   visaogeral: 'O que precisa de você agora, o resultado do mês e a fotografia da rede.',
   criativos: 'Anúncios enviados pelas contas, esperando aprovação antes de entrar no ar.',
   candidaturas: 'Pedidos de novos pontos feitos pelo painel. Aprovado vira ponto na hora.',
@@ -885,10 +900,14 @@ function montarNav() {
     .join('');
 }
 
+// A fila do /admin/resumo ou, para o módulo Lojas, a que ele mesmo busca
+// (admin/lojas.js → window.LOJAS_FILAS): o resumo da Core não muda.
+const qtdFila = (f) => RESUMO?.filas?.[f] || window.LOJAS_FILAS?.[f] || 0;
+
 function contarFilasDoModulo(modulo) {
   if (!RESUMO) return 0;
   const filas = modulo.abas ? modulo.abas.map((a) => a.fila).filter(Boolean) : [];
-  return filas.reduce((soma, f) => soma + (RESUMO.filas?.[f] || 0), 0);
+  return filas.reduce((soma, f) => soma + qtdFila(f), 0);
 }
 
 // Contadores no menu (e nas abas de dentro de um módulo) — o admin vê o que
@@ -910,7 +929,7 @@ function pintarContadores() {
     const modulo = buscarModulo(ABA_ATUAL.modulo);
     const aba = modulo?.abas?.find((a) => a.id === btn.dataset.aba);
     if (!aba?.fila) return;
-    const qtd = RESUMO.filas?.[aba.fila] || 0;
+    const qtd = qtdFila(aba.fila);
     const cont = btn.querySelector('.cont');
     cont.textContent = qtd;
     cont.hidden = qtd === 0;
@@ -1204,6 +1223,7 @@ async function mostrarApp(resumoPreCarregado) {
     modulo.oculto = false;
     montarNav();
     pintarContadores();
+    window.atualizarFilasLojas?.();
     document.querySelectorAll('.nav-item').forEach((b) => {
       const ativo = b.dataset.modulo === ABA_ATUAL.modulo;
       b.classList.toggle('active', ativo);

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="/img/favicon-16.png" sizes="16x16" type="image/png">
+  <link rel="icon" href="/img/favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="icon" href="/img/favicon-192.png" sizes="192x192" type="image/png">
+  <link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
+  <title>Criar minha loja no Marketplace · Mostraí</title>
+  <meta name="robots" content="noindex, nofollow">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/vitrine/vitrine.css">
+  <meta name="theme-color" content="#ff7a1a">
+  <link rel="manifest" href="/site.webmanifest">
+</head>
+<body data-layout="publico">
+
+  <main class="criar-loja">
+    <div class="wrap">
+      <p class="section-eyebrow">Marketplace Mostraí</p>
+      <h1>Criar minha loja</h1>
+      <p class="lead">Tem painéis, totens, telas, outdoors ou empenas? Mostre seus espaços no Marketplace e receba pedidos de orçamento direto na sua conta. A Mostraí confere o cadastro e ativa a loja com um plano Mensal ou Anual+.</p>
+
+      <div id="estadoCandidatura" class="criar-loja-estado" aria-live="polite"><p class="u-dim">Carregando...</p></div>
+
+      <form class="card u-mw-livre" id="formCandidatura" novalidate hidden>
+        <div class="field-row">
+          <div class="u-col-2"><label for="cNome">Nome fantasia</label><input id="cNome" name="nome" maxlength="80" required autocomplete="organization"></div>
+          <div class="u-col"><label for="cDocumento">CNPJ ou CPF</label><input id="cDocumento" name="documento" inputmode="numeric" maxlength="18" required></div>
+        </div>
+        <div class="field-row">
+          <div class="u-col"><label for="cRazao">Razão social <span class="u-fw-400">*opcional</span></label><input id="cRazao" name="razao_social" maxlength="120"></div>
+          <div class="u-col"><label for="cTelefone">WhatsApp ou telefone</label><input id="cTelefone" name="telefone" type="tel" inputmode="tel" maxlength="20" required placeholder="(16) 99999-9999"></div>
+        </div>
+        <div class="field-row">
+          <div class="u-col"><label for="cEmail">E-mail de contato <span class="u-fw-400">*opcional</span></label><input id="cEmail" name="email" type="email" maxlength="200"></div>
+          <div class="u-col-2"><label for="cCidade">Cidade</label><input id="cCidade" name="cidade" maxlength="80" required></div>
+          <div class="u-col"><label for="cUf">UF</label><input id="cUf" name="uf" maxlength="2" required></div>
+        </div>
+        <div>
+          <label for="cDescricao">O que a sua empresa oferece <span class="u-fw-400">*opcional</span></label>
+          <textarea id="cDescricao" name="descricao" rows="4" maxlength="2000" placeholder="Tipos de espaço, cidades onde atua, diferenciais."></textarea>
+        </div>
+        <p class="u-dim u-fs-78" id="sugestaoSlug"></p>
+        <button class="btn primary" type="submit">Enviar candidatura</button>
+        <p class="form-msg" id="msgCandidatura" role="status" aria-live="polite"></p>
+        <p class="u-dim u-fs-78 u-m-0">Usamos estes dados para conferir a empresa e montar a página da loja. Nome, cidade, descrição e contatos aparecem na vitrine depois da aprovação; CNPJ/CPF e razão social, nunca. Se a candidatura for recusada, o cadastro é anonimizado em 6 meses. <a href="/politica-de-privacidade.html">Privacidade</a>.</p>
+      </form>
+    </div>
+  </main>
+
+  <script src="/config.js"></script>
+  <script src="/layout.js"></script>
+  <script src="/vitrine/criar-loja.page.js"></script>
+</body>
+</html>

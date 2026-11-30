@@ -89,6 +89,11 @@
     arquivado: ['badge-neutro', 'Arquivado'],
   };
 
+  const opcoesDisp = (atual) =>
+    Object.entries(V.DISPONIBILIDADE)
+      .map(([v, [, r]]) => `<option value="${v}"${v === (atual || 'disponivel') ? ' selected' : ''}>${esc(r)}</option>`)
+      .join('');
+
   function desenharEspacos(espacos) {
     const vivos = espacos.filter((e) => e.status !== 'arquivado' || e.bloqueado_admin_em);
     if (!vivos.length) {
@@ -111,12 +116,22 @@
           }</div>
           <h4>${esc(e.nome)}</h4>
           <p>${esc(V.TIPOS[e.tipo] || e.tipo)} · ${esc(V.onde(e))}</p>
-          <p class="espaco-preco"><b>${esc(V.precoTexto(e))}</b></p>
+          <div class="espaco-card-linha u-m-0">${V.estrelas({ nota: e.nota_media ?? 5, avaliacoes_total: e.avaliacoes_total, novo: !e.avaliacoes_total })}</div>
+          <label class="espaco-disp-campo">Disponibilidade
+            <select data-disp="${e.id}" aria-label="Disponibilidade de ${esc(e.nome)}">${opcoesDisp(e.disponibilidade)}</select>
+          </label>
+          <p class="espaco-preco"><b>${esc(
+            (e.formatos || []).length
+              ? `${e.formatos.length} ${e.formatos.length === 1 ? 'formato' : 'formatos'} de exibição`
+              : V.precoTexto(e),
+          )}</b></p>
           ${bloqueado ? `<p class="espaco-bloqueio">${esc(e.bloqueado_motivo)}. Só a Mostraí libera a volta para a vitrine.</p>` : ''}
           <div class="espaco-acoes">
             ${publicar}
             <button type="button" class="btn ghost mini" data-acao="editar" data-id="${e.id}">Editar</button>
             <button type="button" class="btn ghost mini" data-acao="foto" data-id="${e.id}">Foto</button>
+            <button type="button" class="btn ghost mini" data-acao="formatos" data-id="${e.id}">Formatos</button>
+            ${e.status === 'publicado' && LOJA?.situacao === 'na_vitrine' ? `<a class="btn ghost mini" href="${V.linkDoEspaco(LOJA.slug, e.slug)}" target="_blank" rel="noopener">Ver página</a>` : ''}
             ${e.status !== 'arquivado' ? `<button type="button" class="btn perigo-sutil mini" data-acao="arquivar" data-id="${e.id}">Arquivar</button>` : ''}
           </div>
         </article>`;
@@ -142,7 +157,7 @@
         const tel = (c.telefone || '').replace(/\D/g, '');
         return `<li class="contato-item${c.lido_em ? '' : ' contato-novo'}">
           <div class="contato-topo">${estado}<b>${esc(c.nome)}</b><span class="u-dim">${esc(window.dataBR(c.criado_em))}</span></div>
-          ${c.espaco_nome ? `<p class="u-dim u-m-0">Espaço: ${esc(c.espaco_nome)}</p>` : ''}
+          ${c.espaco_nome ? `<p class="u-dim u-m-0">Espaço: ${esc(c.espaco_nome)}${c.formato_nome ? ` · Formato: ${esc(c.formato_nome)}` : ''}</p>` : ''}
           ${c.periodo_desejado ? `<p class="u-dim u-m-0">Período: ${esc(c.periodo_desejado)}</p>` : ''}
           <p class="contato-mensagem">${esc(c.mensagem)}</p>
           <p class="contato-canais"><a href="mailto:${esc(c.email)}">${esc(c.email)}</a>${
@@ -162,7 +177,7 @@
 
   // ------------------------------------------------------------ perfil
   function desenharPerfil(l) {
-    const f = $('formPerfil');
+    const f = $('formLojaPerfil');
     f.nome.value = l.nome || '';
     f.descricao.value = l.descricao || '';
     f.email.value = l.email || '';
@@ -193,17 +208,25 @@
       desenharContatos(contatos);
       desenharPerfil(loja);
     } catch (err) {
-      if (err.status === 404) {
-        $('situacaoLoja').innerHTML =
-          `<div class="loja-situacao loja-situacao-pendente"><h1>Esta conta não tem loja</h1>
-          <p>O Marketplace é para empresas com espaços de publicidade. Quer vender os seus? <a href="/contato.html">Fale com a Mostraí</a>.</p></div>`;
-        for (const id of ['listaEspacos', 'listaContatos']) $(id).innerHTML = '';
-        $('formPerfil').hidden = true;
-        $('btnNovoEspaco').hidden = true;
-        return;
-      }
-      $('situacaoLoja').innerHTML = `<p class="form-msg err">${esc(err.message)}</p>`;
+      mostrarSemLoja(err);
     }
+  }
+
+  function mostrarSemLoja(err) {
+    if (err.status !== 404 && err.status !== 403) {
+      $('situacaoLoja').innerHTML = `<p class="form-msg err">${esc(err.message)}</p>`;
+      return;
+    }
+    const recusada = Boolean(err.candidatura?.recusada_em);
+    $('situacaoLoja').innerHTML =
+      err.status === 403
+        ? `<div class="loja-situacao loja-situacao-${recusada ? 'err' : 'pendente'}"><h1>${recusada ? 'Candidatura não aprovada' : 'Candidatura em análise'}</h1>
+          <p>${recusada ? 'Veja o motivo' : 'O painel da loja abre quando a Mostraí aprovar'}: <a href="/anunciante/criar-loja">ver a candidatura</a>.</p></div>`
+        : `<div class="loja-situacao loja-situacao-pendente"><h1>Esta conta não tem loja</h1>
+          <p>O Marketplace é para empresas com espaços de publicidade. Quer mostrar os seus? <a href="/anunciante/criar-loja">Criar minha loja</a>.</p></div>`;
+    for (const id of ['listaEspacos', 'listaContatos']) $(id).innerHTML = '';
+    $('formLojaPerfil').hidden = true;
+    $('btnNovoEspaco').hidden = true;
   }
 
   // ------------------------------------------------------------ diálogo do espaço
@@ -213,6 +236,7 @@
   $('eTipo').innerHTML = Object.entries(V.TIPOS)
     .map(([v, r]) => `<option value="${v}">${esc(r)}</option>`)
     .join('');
+  $('eDisponibilidade').innerHTML = opcoesDisp('disponivel');
 
   function abrirEspaco(espaco = null) {
     editando = espaco;
@@ -235,9 +259,11 @@
         'fluxo_estimado_mensal',
         'preco',
         'periodo_preco',
+        'disponibilidade',
       ]) {
         if (formEspaco[campo]) formEspaco[campo].value = espaco[campo] ?? '';
       }
+      formEspaco.beneficios.value = (espaco.beneficios || []).join('\n');
     } else if (LOJA) {
       formEspaco.cidade.value = LOJA.cidade || '';
       formEspaco.uf.value = LOJA.uf || '';
@@ -266,6 +292,10 @@
     const msg = formEspaco.querySelector('[data-msg]');
     const dados = Object.fromEntries(new FormData(formEspaco));
     for (const k of Object.keys(dados)) if (dados[k] === '') dados[k] = null;
+    dados.beneficios = String(dados.beneficios || '')
+      .split('\n')
+      .map((b) => b.trim())
+      .filter(Boolean);
     if (dados.preco) dados.preco = String(dados.preco).replace(',', '.');
     if (dados.latitude) dados.latitude = String(dados.latitude).replace(',', '.');
     if (dados.longitude) dados.longitude = String(dados.longitude).replace(',', '.');
@@ -298,6 +328,7 @@
     if (!espaco) return;
     const acao = b.dataset.acao;
     if (acao === 'editar') return abrirEspaco(espaco);
+    if (acao === 'formatos') return abrirFormatos(espaco);
     if (acao === 'foto') {
       fotoDoEspaco = espaco.id;
       return $('arqFotoEspaco')?.click();
@@ -313,6 +344,21 @@
     }
   });
   $('listaEspacos').addEventListener('change', async (ev) => {
+    const sel = ev.target.closest('[data-disp]');
+    if (sel) {
+      sel.disabled = true;
+      try {
+        await api(`/conta/loja/espacos/${sel.dataset.disp}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ disponibilidade: sel.value }),
+        });
+        await carregar();
+      } catch (err) {
+        sel.disabled = false;
+        alertar(err.message);
+      }
+      return;
+    }
     if (ev.target.id !== 'arqFotoEspaco' || !ev.target.files[0] || !fotoDoEspaco) return;
     const corpo = new FormData();
     corpo.append('arquivo', ev.target.files[0]);
@@ -321,6 +367,123 @@
       await carregar();
     } catch (err) {
       alertar(err.message);
+    }
+  });
+
+  // ------------------------------------------------------------ formatos do espaço
+  const dlgF = $('dlgFormatos');
+  const formF = $('formFormato');
+  let espacoDosFormatos = null;
+  let formatoEditando = null;
+  dlgF.querySelectorAll('[data-fechar]').forEach((b) => b.addEventListener('click', () => dlgF.close()));
+
+  function limparFormato() {
+    formatoEditando = null;
+    formF.reset();
+    $('tituloFormFormato').textContent = 'Novo formato';
+    $('btnCancelarFormato').hidden = true;
+    formF.querySelector('[data-msg]').textContent = '';
+    ligarSobConsulta();
+  }
+  function ligarSobConsulta() {
+    const sob = $('fSobConsulta').checked;
+    $('fPreco').disabled = sob;
+    $('fPeriodo').disabled = sob;
+  }
+  $('fSobConsulta').addEventListener('change', ligarSobConsulta);
+  $('btnCancelarFormato').addEventListener('click', limparFormato);
+
+  function desenharFormatos() {
+    const e = (LOJA?.espacos || []).find((x) => x.id === espacoDosFormatos);
+    const lista = e?.formatos || [];
+    $('formatosDoEspaco').textContent = e
+      ? `${e.nome}: os pacotes que aparecem na página do espaço e no pedido de orçamento (até 20).`
+      : '';
+    $('listaFormatos').innerHTML = lista.length
+      ? lista
+          .map(
+            (
+              f,
+            ) => `<li><span><b>${esc(f.nome)}</b> ${V.formatoTexto(f) ? `· ${esc(V.formatoTexto(f))} ` : ''}· ${esc(V.formatoPreco(f))}</span>
+              <span class="espaco-acoes u-m-0">
+                <button type="button" class="btn ghost mini" data-formato-editar="${f.id}">Editar</button>
+                <button type="button" class="btn perigo-sutil mini" data-formato-remover="${f.id}">Remover</button>
+              </span></li>`,
+          )
+          .join('')
+      : '<li class="u-dim">Nenhum formato ainda. Sem formatos, a página mostra o preço de referência do espaço.</li>';
+  }
+
+  function abrirFormatos(espaco) {
+    espacoDosFormatos = espaco.id;
+    limparFormato();
+    desenharFormatos();
+    dlgF.showModal();
+  }
+
+  $('listaFormatos').addEventListener('click', async (ev) => {
+    const e = (LOJA?.espacos || []).find((x) => x.id === espacoDosFormatos);
+    const ed = ev.target.closest('[data-formato-editar]');
+    const rm = ev.target.closest('[data-formato-remover]');
+    if (ed) {
+      const f = (e?.formatos || []).find((x) => String(x.id) === ed.dataset.formatoEditar);
+      if (!f) return;
+      formatoEditando = f.id;
+      formF.nome.value = f.nome;
+      formF.duracao_segundos.value = f.duracao_segundos ?? '';
+      formF.frequencia_exibicoes.value = f.frequencia_exibicoes ?? '';
+      formF.preco.value = f.preco ?? '';
+      formF.periodo.value = f.periodo ?? '';
+      formF.sob_consulta.checked = Boolean(f.sob_consulta);
+      ligarSobConsulta();
+      $('tituloFormFormato').textContent = 'Editar formato';
+      $('btnCancelarFormato').hidden = false;
+      formF.nome.focus();
+      return;
+    }
+    if (rm) {
+      rm.disabled = true;
+      try {
+        await api(`/conta/loja/formatos/${rm.dataset.formatoRemover}`, { method: 'DELETE' });
+        await carregar();
+        limparFormato();
+        desenharFormatos();
+      } catch (err) {
+        rm.disabled = false;
+        formF.querySelector('[data-msg]').textContent = err.message;
+        formF.querySelector('[data-msg]').className = 'form-msg err';
+      }
+    }
+  });
+
+  formF.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const msg = formF.querySelector('[data-msg]');
+    const sob = formF.sob_consulta.checked;
+    const dados = {
+      nome: formF.nome.value,
+      duracao_segundos: formF.duracao_segundos.value || null,
+      frequencia_exibicoes: formF.frequencia_exibicoes.value || null,
+      sob_consulta: sob,
+      preco: sob ? null : String(formF.preco.value || '').replace(',', '.') || null,
+      periodo: sob ? null : formF.periodo.value || null,
+    };
+    msg.textContent = 'Salvando...';
+    msg.className = 'form-msg';
+    try {
+      if (formatoEditando) {
+        await api(`/conta/loja/formatos/${formatoEditando}`, { method: 'PATCH', body: JSON.stringify(dados) });
+      } else {
+        await api(`/conta/loja/espacos/${espacoDosFormatos}/formatos`, { method: 'POST', body: JSON.stringify(dados) });
+      }
+      await carregar();
+      limparFormato();
+      desenharFormatos();
+      msg.textContent = 'Formato salvo.';
+      msg.className = 'form-msg ok';
+    } catch (err) {
+      msg.textContent = err.message;
+      msg.className = 'form-msg err';
     }
   });
 
@@ -339,17 +502,17 @@
 
   // Erro de ação: o mesmo lugar de mensagem do perfil, perto do topo.
   function alertar(texto) {
-    const m = $('msgPerfil');
+    const m = $('msgLojaPerfil');
     m.textContent = texto;
     m.className = 'form-msg err';
     m.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
 
   // ------------------------------------------------------------ perfil: salvar e logo
-  $('formPerfil').addEventListener('submit', async (ev) => {
+  $('formLojaPerfil').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const f = ev.currentTarget;
-    const msg = $('msgPerfil');
+    const msg = $('msgLojaPerfil');
     const dados = {
       nome: f.nome.value,
       descricao: f.descricao.value,
@@ -384,7 +547,7 @@
     if (!arquivo) return;
     const corpo = new FormData();
     corpo.append('arquivo', arquivo);
-    const msg = $('msgPerfil');
+    const msg = $('msgLojaPerfil');
     msg.textContent = 'Enviando o logo...';
     msg.className = 'form-msg';
     try {
@@ -401,10 +564,24 @@
   });
 
   // Conta primeiro (o cabeçalho, o perfil e a trava do e-mail são do layout).
+  // Conta sem o papel 'loja' (sem loja, ou candidatura em análise): nem
+  // pergunta pela loja — mostra o caminho da candidatura.
+  async function semPapel() {
+    let cand = null;
+    try {
+      cand = (await api('/conta/loja/candidatura')).candidatura;
+    } catch {}
+    const erro = new Error(cand ? 'candidatura em análise' : 'esta conta não tem loja');
+    erro.status = cand ? 403 : 404;
+    erro.candidatura = cand;
+    return erro;
+  }
+
   window
     .carregarConta()
-    .then((conta) => {
+    .then(async (conta) => {
       if (window.montarPerfil) window.montarPerfil(conta, () => {});
+      if (conta && !(conta.papeis || []).includes('loja')) return mostrarSemLoja(await semPapel());
       return carregar();
     })
     // Falha transitória ao ler a conta não decide nada: a loja carrega igual

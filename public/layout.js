@@ -52,9 +52,14 @@
   // menu de celular o grupo vira uma linha de duas colunas — "Criar conta" e
   // "Entrar" empilhados eram 116px de menu, e com o celular deitado os dois
   // ficavam fora da tela ou atrás do botão do WhatsApp.
+  // Marketplace de Lojas: o item do menu (e os botões "Criar loja") nascem
+  // escondidos com `data-mkt` e só aparecem se o servidor diz que está ligado
+  // (GET /marketplace/api/estado — ver pintarMarketplace, abaixo).
+  const LINK_MARKETPLACE = `<a href="/marketplace" data-mkt hidden${ehAqui('/marketplace') ? ' aria-current="page"' : ''}>Marketplace</a>`;
+
   function navPublico() {
     return (
-      MENU_PUBLICO.map(link).join('') +
+      MENU_PUBLICO.map((item) => link(item) + (item[0] === '/pontos.html' ? LINK_MARKETPLACE : '')).join('') +
       '<div class="nav-acoes">' +
       `<a class="btn ghost" href="/anunciante/cadastro.html">Criar conta</a>` +
       '<a class="btn ghost" href="/anunciante/login.html">Entrar</a>' +
@@ -86,6 +91,7 @@
     return `
       ${aba('/anunciante/painel.html', 'navDashboard', 'Painel')}
       <a href="/anunciante/minha-loja" id="navLoja" class="modo-aba"${ehAqui('/anunciante/minha-loja') ? ' aria-current="page"' : ''} hidden>Minha loja</a>
+      <a href="/anunciante/criar-loja" class="modo-aba" data-mkt data-criar-loja hidden>Criar loja</a>
       <a href="/planos.html" id="navPlanos"${ehAqui('/planos.html') ? ' aria-current="page"' : ''}>Planos</a>
       <div class="sino-wrap">
         <button type="button" class="sino-btn" id="btnSino" aria-label="Atualizações" aria-haspopup="true" aria-expanded="false">
@@ -120,6 +126,41 @@
     // (dado pelo Admin ao criar a loja). Sem o papel, nem aparece.
     const loja = document.getElementById('navLoja');
     if (loja) loja.hidden = !papeis.includes('loja');
+    temLoja = papeis.includes('loja');
+    pintarMarketplace();
+  };
+
+  // "Marketplace" e "Criar loja" só com o Marketplace ligado; "Criar loja"
+  // só para a conta que ainda não tem loja (a candidatura em análise também
+  // cai lá, e vê o andamento). Leitura do estado guardada 5 min na aba.
+  let temLoja = null;
+  let mktAtivo = false;
+  function pintarMarketplace() {
+    if (!mktAtivo) return;
+    document.querySelectorAll('[data-mkt]').forEach((el) => {
+      el.hidden = el.hasAttribute('data-criar-loja') ? temLoja !== false : false;
+    });
+  }
+  window.marketplaceAtivo = function marketplaceAtivo() {
+    if (!window.__mkt) {
+      let guardado = null;
+      try {
+        guardado = JSON.parse(sessionStorage.getItem('mostrai.mkt') || 'null');
+      } catch {}
+      window.__mkt =
+        guardado && Date.now() - guardado.em < 5 * 60 * 1000
+          ? Promise.resolve(Boolean(guardado.ativo))
+          : fetch(`${API_BASE_URL}/marketplace/api/estado`)
+              .then((r) => (r.ok ? r.json() : { ativo: false }))
+              .then((d) => {
+                try {
+                  sessionStorage.setItem('mostrai.mkt', JSON.stringify({ ativo: Boolean(d.ativo), em: Date.now() }));
+                } catch {}
+                return Boolean(d.ativo);
+              })
+              .catch(() => false);
+    }
+    return window.__mkt;
   };
 
   const NAVS = { publico: navPublico, conta: navConta, minimo: navMinimo };
@@ -170,6 +211,14 @@
     </header>
     ${colapsa ? '<div class="menu-veu" id="menuVeu" hidden></div>' : ''}`,
   );
+
+  // Só páginas com menu completo perguntam (o Admin e as páginas mínimas não).
+  if (colapsa) {
+    window.marketplaceAtivo().then((ativo) => {
+      mktAtivo = ativo;
+      pintarMarketplace();
+    });
+  }
 
   (function menuDeCelular() {
     const botao = document.getElementById('btnMenu');
@@ -349,11 +398,15 @@
       document.querySelector('header.site nav.main').innerHTML = `
         ${aba('/anunciante/painel.html', 'anunciante', 'Painel')}
         ${papeis.includes('loja') ? '<a href="/anunciante/minha-loja" class="modo-aba">Minha loja</a>' : ''}
+        ${LINK_MARKETPLACE}
+        <a href="/anunciante/criar-loja" class="modo-aba" data-mkt data-criar-loja hidden>Criar loja</a>
         <a href="/planos.html"${ehAqui('/planos.html') ? ' aria-current="page"' : ''}>Planos</a>
         <a class="avatar-btn" href="${casa}" aria-label="Meu perfil">
           ${conta.foto_url ? `<img src="${esc(conta.foto_url)}" alt="">` : `<span>${esc(inicial)}</span>`}
         </a>`;
       document.body.dataset.logado = '1';
+      temLoja = papeis.includes('loja');
+      pintarMarketplace();
     });
   }
 

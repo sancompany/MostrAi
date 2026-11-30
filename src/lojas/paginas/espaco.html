@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="/img/favicon-16.png" sizes="16x16" type="image/png">
+  <link rel="icon" href="/img/favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="icon" href="/img/favicon-192.png" sizes="192x192" type="image/png">
+  <link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
+  <title>{{TITULO}} · {{LOJA_NOME}} · Marketplace Mostraí</title>
+  <meta name="description" content="{{DESCRICAO}}">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Mostraí">
+  <meta property="og:title" content="{{TITULO}}">
+  <meta property="og:description" content="{{DESCRICAO}}">
+  <meta property="og:url" content="https://mostrai.sancocore.com.br/loja/{{SLUG}}/{{ESPACO}}">
+  {{OG_IMAGEM}}
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/vitrine/vitrine.css">
+  <link rel="canonical" href="https://mostrai.sancocore.com.br/loja/{{SLUG}}/{{ESPACO}}">
+  <meta name="theme-color" content="#ff7a1a">
+  <link rel="manifest" href="/site.webmanifest">
+</head>
+<body data-layout="publico" data-loja="{{SLUG}}" data-espaco="{{ESPACO}}">
+
+  <main class="pagina-loja pagina-espaco">
+    <section class="tight loja-topo">
+      <div class="wrap">
+        <nav class="loja-migalha" aria-label="Você está em">
+          <a href="/marketplace">Marketplace</a> <span aria-hidden="true">›</span>
+          <a href="/loja/{{SLUG}}" id="linkLoja">{{LOJA_NOME}}</a>
+        </nav>
+        <div class="espaco-detalhe-topo">
+          <div class="espaco-detalhe-foto" id="espacoFoto"></div>
+          <div class="espaco-detalhe-resumo">
+            <p class="eyebrow loja-eyebrow" id="espacoTipo"></p>
+            <h1 class="u-fs-220" id="espacoNome">{{TITULO}}</h1>
+            <div class="espaco-card-linha" id="espacoSelos"></div>
+            <p class="espaco-onde" id="espacoOnde"></p>
+            <p class="espaco-medidas u-dim" id="espacoMedidas"></p>
+            <div class="espaco-acoes" id="espacoAcoes"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="tight vitrine-secao">
+      <div class="wrap espaco-detalhe-grid">
+        <div>
+          <h2 class="loja-subtitulo">Sobre o espaço</h2>
+          <p class="espaco-texto" id="espacoDescricao"></p>
+
+          <h2 class="loja-subtitulo">Formatos de exibição</h2>
+          <div id="espacoFormatos"><p class="empty-state">Carregando...</p></div>
+
+          <div id="blocoBeneficios" hidden>
+            <h2 class="loja-subtitulo">Benefícios</h2>
+            <ul class="lista-beneficios" id="espacoBeneficios"></ul>
+          </div>
+
+          <h2 class="loja-subtitulo">Avaliações</h2>
+          <div id="espacoAvaliacoes"><p class="empty-state">Carregando...</p></div>
+          <details class="card u-mw-livre avaliar-caixa" id="caixaAvaliar">
+            <summary>Avaliar este espaço</summary>
+            <form id="formAvaliacao" novalidate>
+              <fieldset class="nota-escolha">
+                <legend>Sua nota</legend>
+                <label><input type="radio" name="nota" value="5" checked> 5</label>
+                <label><input type="radio" name="nota" value="4"> 4</label>
+                <label><input type="radio" name="nota" value="3"> 3</label>
+                <label><input type="radio" name="nota" value="2"> 2</label>
+                <label><input type="radio" name="nota" value="1"> 1</label>
+              </fieldset>
+              <div>
+                <label for="avAutor">Seu nome (aparece na avaliação)</label>
+                <input id="avAutor" name="autor" maxlength="80" required autocomplete="name">
+              </div>
+              <div>
+                <label for="avComentario">Comentário <span class="u-fw-400">*opcional</span></label>
+                <textarea id="avComentario" name="comentario" rows="3" maxlength="1000"></textarea>
+              </div>
+              <button class="btn primary" type="submit">Enviar avaliação</button>
+              <p class="form-msg" id="msgAvaliacao" role="status" aria-live="polite"></p>
+              <p class="u-dim u-fs-78 u-m-0">A avaliação aparece depois de revisada pela Mostraí. Só o nome que você escrever fica público.</p>
+            </form>
+          </details>
+        </div>
+
+        <aside id="secaoContato">
+          <h2 class="loja-subtitulo">Tenho interesse</h2>
+          <form class="card u-m-0 u-mw-livre" id="formContato" novalidate>
+            <div>
+              <label for="formato">Formato</label>
+              <select id="formato" name="formato"><option value="">Ainda não sei</option></select>
+            </div>
+            <div class="field-row">
+              <div class="u-col">
+                <label for="nome">Seu nome</label>
+                <input id="nome" name="nome" autocomplete="name" maxlength="120" required>
+              </div>
+              <div class="u-col">
+                <label for="telefone">WhatsApp <span class="u-fw-400">*opcional</span></label>
+                <input id="telefone" name="telefone" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" placeholder="(16) 99999-9999">
+              </div>
+            </div>
+            <div>
+              <label for="email">E-mail</label>
+              <input id="email" name="email" type="email" autocomplete="email" maxlength="200" required>
+            </div>
+            <div>
+              <label for="periodo">Período desejado <span class="u-fw-400">*opcional</span></label>
+              <input id="periodo" name="periodo_desejado" maxlength="120" placeholder="Ex.: 2 semanas em março">
+            </div>
+            <div>
+              <label for="mensagem">Mensagem</label>
+              <textarea id="mensagem" name="mensagem" rows="4" maxlength="2000" required></textarea>
+            </div>
+            <button class="btn primary block" type="submit">Enviar pedido de orçamento</button>
+            <p class="form-msg" id="msg" role="status" aria-live="polite"></p>
+            <p class="u-dim u-fs-78 u-m-0">Não há pagamento por aqui: preço, datas e forma de pagamento você combina direto com a loja. Seus dados vão só para ela e para a Mostraí, e são apagados em até 12 meses. <a href="/politica-de-privacidade.html">Privacidade</a>.</p>
+          </form>
+        </aside>
+      </div>
+    </section>
+  </main>
+
+  <script src="/config.js"></script>
+  <script src="/layout.js"></script>
+  <script src="/vitrine/vitrine-comum.js"></script>
+  <script src="/vitrine/espaco.page.js"></script>
+</body>
+</html>
