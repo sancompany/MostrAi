@@ -108,6 +108,50 @@
       ? 'Sob consulta'
       : `${Number(f.preco).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} por ${PERIODO[f.periodo] || f.periodo}`;
 
+  // Compartilhar (varredura de 30/11/2026): o menu nativo do celular quando
+  // existe (WhatsApp, Instagram...), senão copia o link. `msg` recebe o aviso.
+  function ligarCompartilhar(botao, { titulo, texto, url = window.location.href, msg }) {
+    if (!botao) return;
+    const avisar = (t, ok = true) => {
+      if (!msg) return;
+      msg.textContent = t;
+      msg.className = `form-msg ${ok ? 'ok' : 'err'}`;
+    };
+    botao.addEventListener('click', async () => {
+      if (navigator.share) {
+        try {
+          await navigator.share({ title: titulo, text: texto, url });
+          return;
+        } catch (err) {
+          if (err?.name === 'AbortError') return; // a pessoa fechou o menu
+        }
+      }
+      try {
+        await navigator.clipboard.writeText(url);
+        avisar('Link copiado. É só colar no WhatsApp ou onde quiser.');
+      } catch {
+        avisar(`Copie o link: ${url}`, false);
+      }
+    });
+  }
+  function ligarCopiar(botao, { url = window.location.href, msg }) {
+    if (!botao) return;
+    botao.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(url);
+        if (msg) {
+          msg.textContent = 'Link copiado.';
+          msg.className = 'form-msg ok';
+        }
+      } catch {
+        if (msg) {
+          msg.textContent = `Copie o link: ${url}`;
+          msg.className = 'form-msg err';
+        }
+      }
+    });
+  }
+
   // Cor da marca da loja: via CSSOM (a CSP proíbe style= inline). Só #RRGGBB.
   // O texto sobre ela (botão) é branco ou quase preto, o que der mais
   // contraste — a loja pode escolher azul-escuro ou amarelo-claro.
@@ -132,6 +176,14 @@
     return String(v || '');
   }
 
+  // Texto do servidor como frase: maiúscula no começo e ponto final só se
+  // faltar ("você já avaliou… — obrigado!" não ganha ponto a mais).
+  function frase(t) {
+    const x = String(t || '').trim();
+    if (!x) return '';
+    return `${x.charAt(0).toUpperCase()}${x.slice(1)}${/[.!?]$/.test(x) ? '' : '.'}`;
+  }
+
   window.VITRINE = {
     TIPOS,
     PERIODO,
@@ -150,5 +202,8 @@
     notaBR,
     aplicarCor,
     telefoneBR,
+    ligarCompartilhar,
+    ligarCopiar,
+    frase,
   };
 })();

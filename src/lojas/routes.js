@@ -70,22 +70,32 @@ router.patch('/admin/lojas/planos/:id', async (req, res) =>
 );
 router.get('/admin/lojas/contas', async (req, res) => res.json(await repo.buscarContas(req.query.busca)));
 router.get('/admin/lojas/espacos', async (_req, res) => res.json(await repo.espacosParaModeracao()));
+// Curadoria individual (migration 126): a fila dos espaços enviados pelas
+// lojas. Aprovar põe na vitrine; ajuste devolve à loja com o motivo.
+router.get('/admin/lojas/espacos/pendentes', async (_req, res) => res.json(await repo.espacosPendentes()));
+router.post('/admin/lojas/espacos/:espaco/revisao', async (req, res) =>
+  res.json(
+    await repo.revisarEspaco(id(req.params.espaco), { acao: req.body?.acao, motivo: req.body?.motivo }, autor(req)),
+  ),
+);
 
-// Candidaturas (migration 125): a fila do Admin. Aprovar = confirmar o
-// endereço, escolher o plano e ativar — o papel 'loja' e o contrato entram na
-// mesma transação. Recusar encerra a candidatura, com motivo.
+// Candidaturas (migrations 125 e 126): a fila do Admin. Aprovar = confirmar o
+// endereço e a modalidade (taxa com o percentual da Mostraí, ou mensal/anual
+// com o plano) — papel 'loja', status e contrato numa transação; no contrato a
+// loja espera o pagamento. Recusar encerra a candidatura, com motivo.
 // Contadores do menu do Admin (a fila das candidaturas e a das avaliações):
 // o módulo Lojas busca os próprios, sem mexer no /admin/resumo da Core.
 router.get('/admin/lojas/filas', async (_req, res) => res.json(await repo.filasDoAdmin()));
 router.get('/admin/lojas/candidaturas', async (_req, res) => res.json(await repo.candidaturasPendentes()));
+const dadosDaAprovacao = (b = {}) => ({
+  slug: b.slug,
+  modalidade: b.modalidade,
+  taxa_percentual: b.taxa_percentual,
+  plano_loja_id: b.plano_loja_id,
+  inicio: b.inicio,
+});
 router.post('/admin/lojas/candidaturas/:id/aprovar', async (req, res) =>
-  res.json(
-    await repo.aprovarCandidatura(
-      id(req.params.id),
-      { slug: req.body?.slug, plano_loja_id: req.body?.plano_loja_id, inicio: req.body?.inicio },
-      autor(req),
-    ),
-  ),
+  res.json(await repo.aprovarLoja(id(req.params.id), dadosDaAprovacao(req.body), autor(req))),
 );
 router.post('/admin/lojas/candidaturas/:id/recusar', async (req, res) =>
   res.json(await repo.recusarCandidatura(id(req.params.id), req.body?.motivo, autor(req))),
@@ -111,6 +121,20 @@ router.patch('/admin/lojas/:id', async (req, res) =>
 );
 router.post('/admin/lojas/:id/status', async (req, res) =>
   res.json(await repo.mudarStatus(id(req.params.id), req.body?.status, req.body?.motivo, autor(req))),
+);
+// A mesma aprovação para a loja criada pela Mostraí ("Nova loja"), na ficha.
+router.post('/admin/lojas/:id/aprovar', async (req, res) =>
+  res.json(await repo.aprovarLoja(id(req.params.id), dadosDaAprovacao(req.body), autor(req))),
+);
+// Condições comerciais de uma loja já aprovada (percentual da taxa ou modalidade).
+router.post('/admin/lojas/:id/condicoes', async (req, res) =>
+  res.json(
+    await repo.alterarCondicoes(
+      id(req.params.id),
+      { modalidade: req.body?.modalidade, taxa_percentual: req.body?.taxa_percentual },
+      autor(req),
+    ),
+  ),
 );
 router.post('/admin/lojas/:id/logo', receberImagem, async (req, res) =>
   res.json(await repo.gravarImagem('logo', { lojaId: id(req.params.id) }, req.file.buffer)),
@@ -155,6 +179,22 @@ async function exigirDonaDaLoja(req, res, next) {
 }
 const autorDaConta = (req) => ({ operador: `conta:${req.session.anuncianteId}`, operadorAccess: null });
 
+// Gate de pagamento (migration 126): no contrato, a configuração da loja
+// (perfil, logo, espaços, formatos, fotos) abre depois do primeiro pagamento.
+// Loja encerrada também não se edita. Ler continua livre.
+async function exigirConfiguravel(req, res, next) {
+  const status = await repo.statusDaLoja(req.lojaId);
+  if (status === 'aguardando_pagamento') {
+    return res.status(409).json({
+      erro: 'a configuração da loja abre depois da confirmação do pagamento pela Mostraí',
+      status,
+    });
+  }
+  if (status === 'encerrada') return res.status(409).json({ erro: 'loja encerrada', status });
+  next();
+}
+const dona = [exigirDonaDaLoja, exigirConfiguravel];
+
 // Candidatura pela própria conta ("Criar minha loja"). Sem o papel ainda.
 const exigirConta = (req, res, next) =>
   req.session?.anuncianteId ? next() : res.status(401).json({ erro: 'não autenticado' });
@@ -166,30 +206,38 @@ router.post('/conta/loja/candidatura', exigirConta, limiteTentativas, async (req
   res.status(201).json({ id: loja.id, slug: loja.slug, status: loja.status });
 });
 
-router.get('/conta/loja', exigirDonaDaLoja, async (req, res) => res.json(await repo.ficha(req.lojaId)));
-router.patch('/conta/loja', exigirDonaDaLoja, async (req, res) =>
+router.get('/conta/loja', exigirDonaDaLoja, async (req, res) => res.json(await repo.fichaDaDona(req.lojaId)));
+router.patch('/conta/loja', dona, async (req, res) =>
   res.json(await repo.atualizarLoja(req.lojaId, req.body || {}, autorDaConta(req), { soVitrine: true })),
 );
-router.post('/conta/loja/logo', exigirDonaDaLoja, receberImagem, async (req, res) =>
+router.post('/conta/loja/logo', dona, receberImagem, async (req, res) =>
   res.json(await repo.gravarImagem('logo', { lojaId: req.lojaId }, req.file.buffer)),
 );
-router.post('/conta/loja/espacos', exigirDonaDaLoja, async (req, res) =>
-  res.status(201).json(await repo.criarEspaco(req.lojaId, req.body || {}, autorDaConta(req))),
+router.post('/conta/loja/espacos', dona, async (req, res) =>
+  res.status(201).json(repo.semOperador(await repo.criarEspaco(req.lojaId, req.body || {}, autorDaConta(req)))),
 );
-router.patch('/conta/loja/espacos/:espaco', exigirDonaDaLoja, async (req, res) =>
-  res.json(await repo.atualizarEspaco(req.lojaId, id(req.params.espaco), req.body || {}, autorDaConta(req))),
+router.patch('/conta/loja/espacos/:espaco', dona, async (req, res) =>
+  res.json(
+    repo.semOperador(await repo.atualizarEspaco(req.lojaId, id(req.params.espaco), req.body || {}, autorDaConta(req))),
+  ),
 );
-router.post('/conta/loja/espacos/:espaco/foto', exigirDonaDaLoja, receberImagem, async (req, res) =>
-  res.json(await repo.gravarImagem('espaco', { lojaId: req.lojaId, espacoId: id(req.params.espaco) }, req.file.buffer)),
+router.post('/conta/loja/espacos/:espaco/foto', dona, receberImagem, async (req, res) =>
+  res.json(
+    await repo.gravarImagem(
+      'espaco',
+      { lojaId: req.lojaId, espacoId: id(req.params.espaco), autor: autorDaConta(req) },
+      req.file.buffer,
+    ),
+  ),
 );
 // Formatos/pacotes de exibição do espaço.
-router.post('/conta/loja/espacos/:espaco/formatos', exigirDonaDaLoja, async (req, res) =>
+router.post('/conta/loja/espacos/:espaco/formatos', dona, async (req, res) =>
   res.status(201).json(await repo.criarFormato(req.lojaId, id(req.params.espaco), req.body || {}, autorDaConta(req))),
 );
-router.patch('/conta/loja/formatos/:formato', exigirDonaDaLoja, async (req, res) =>
+router.patch('/conta/loja/formatos/:formato', dona, async (req, res) =>
   res.json(await repo.atualizarFormato(req.lojaId, id(req.params.formato), req.body || {}, autorDaConta(req))),
 );
-router.delete('/conta/loja/formatos/:formato', exigirDonaDaLoja, async (req, res) =>
+router.delete('/conta/loja/formatos/:formato', dona, async (req, res) =>
   res.json(await repo.removerFormato(req.lojaId, id(req.params.formato), autorDaConta(req))),
 );
 router.get('/conta/loja/contatos', exigirDonaDaLoja, async (req, res) =>
@@ -205,7 +253,21 @@ router.post('/conta/loja/contatos/:contato/respondido', exigirDonaDaLoja, async 
 // ------------------------------------------------------------------ vitrine pública
 router.get('/marketplace/api/espacos', async (req, res) => {
   res.set('Cache-Control', 'no-store');
-  res.json(await repo.vitrine({ cidade: req.query.cidade || null, tipo: req.query.tipo || null }));
+  const q = req.query;
+  res.json(
+    await repo.vitrine({
+      cidade: q.cidade || null,
+      uf: q.uf || null,
+      tipo: q.tipo || null,
+      disponibilidade: q.disponibilidade || null,
+      q: q.q || null,
+      ordem: q.ordem || null,
+    }),
+  );
+});
+router.get('/marketplace/api/filtros', async (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json(await repo.filtrosDaVitrine());
 });
 router.get('/marketplace/api/lojas/:slug', async (req, res) => {
   res.set('Cache-Control', 'no-store');
@@ -219,12 +281,21 @@ router.get('/marketplace/api/lojas/:slug/espacos/:espaco', async (req, res) => {
   if (!r) return res.status(404).json({ erro: 'espaço não encontrado' });
   res.json(r);
 });
+// Anti-spam dos formulários públicos (varredura de 30/11/2026), além do
+// limitador por IP (10 envios por 15 min por rota) e da recusa de envio
+// repetido (repositório): o campo `site` fica escondido de quem usa o
+// formulário de verdade e o robô o preenche. Preenchido, a resposta é a de
+// sucesso — o robô não aprende nada — e nada é gravado.
+const robo = (req) => typeof req.body?.site === 'string' && req.body.site.trim() !== '';
+
 // Avaliação: entra pendente, aparece só depois da moderação do Admin.
 router.post('/marketplace/api/lojas/:slug/espacos/:espaco/avaliacoes', limiteTentativas, async (req, res) => {
+  if (robo(req)) return res.status(201).json({ ok: true, status: 'pendente' });
   const a = await repo.registrarAvaliacao(req.params.slug, req.params.espaco, req.body || {});
   res.status(201).json({ ok: true, id: a.id, status: a.status });
 });
 router.post('/marketplace/api/lojas/:slug/contato', limiteTentativas, async (req, res) => {
+  if (robo(req)) return res.status(201).json({ ok: true });
   const c = await repo.registrarContato(req.params.slug, req.body || {});
   res.status(201).json({ ok: true, id: c.id });
 });
@@ -238,6 +309,15 @@ const lerPagina = (nome) => fs.readFileSync(path.join(PAGINAS, `${nome}.html`), 
 const ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const escHtml = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ESCAPES[c]);
 const enviarHtml = (res, html) => res.set('Cache-Control', 'no-store').type('html').send(html);
+// Prévia de link (WhatsApp, Instagram): a primeira imagem completa (https) da
+// lista — a foto do espaço, a logo da loja — ou a marca da Mostraí.
+const IMAGEM_PADRAO = 'https://mostrai.sancocore.com.br/img/logo-mostrai-full.png';
+const ogImagem = (candidatas, alt) => {
+  const url = candidatas.find((u) => /^https:\/\//.test(u || '')) || IMAGEM_PADRAO;
+  return `<meta property="og:image" content="${escHtml(url)}">
+  <meta property="og:image:alt" content="${escHtml(alt)}">
+  <meta name="twitter:card" content="summary_large_image">`;
+};
 
 router.get('/marketplace', (_req, res) => enviarHtml(res, lerPagina('marketplace')));
 router.get('/anunciante/minha-loja', (_req, res) => enviarHtml(res, lerPagina('minha-loja')));
@@ -248,10 +328,12 @@ router.get('/loja/:slug', async (req, res, next) => {
   const titulo = `${loja.nome}${loja.cidade ? ` — ${loja.cidade}${loja.uf ? `/${loja.uf}` : ''}` : ''}`;
   const descricao =
     (loja.descricao || '').slice(0, 160) || `Espaços de publicidade de ${loja.nome} no Marketplace da Mostraí.`;
+  const imagem = ogImagem([...loja.espacos.map((e) => e.foto_url), loja.logo_url], loja.nome);
   const html = lerPagina('loja')
     .replaceAll('{{TITULO}}', () => escHtml(titulo))
     .replaceAll('{{DESCRICAO}}', () => escHtml(descricao))
-    .replaceAll('{{SLUG}}', () => escHtml(loja.slug));
+    .replaceAll('{{SLUG}}', () => escHtml(loja.slug))
+    .replace('{{OG_IMAGEM}}', () => imagem);
   enviarHtml(res, html);
 });
 // Página do espaço: o detalhe que o card da vitrine não mostra (descrição,
@@ -268,10 +350,7 @@ router.get('/loja/:slug/:espaco', async (req, res, next) => {
   const descricao =
     (espaco.descricao || '').slice(0, 160) ||
     `${espaco.nome}, espaço de publicidade de ${loja.nome} no Marketplace da Mostraí.`;
-  // Prévia de link com a foto só quando ela é um endereço completo (Storage).
-  const imagem = /^https:\/\//.test(espaco.foto_url || '')
-    ? `<meta property="og:image" content="${escHtml(espaco.foto_url)}">`
-    : '';
+  const imagem = ogImagem([espaco.foto_url, loja.logo_url], `${espaco.nome} — ${loja.nome}`);
   const html = lerPagina('espaco')
     .replaceAll('{{TITULO}}', () => escHtml(titulo))
     .replaceAll('{{DESCRICAO}}', () => escHtml(descricao))

@@ -1,7 +1,16 @@
 # Marketplace de Lojas — porta de entrada
 
 Lojas de terceiros (empresas de mídia, donos de painel, totem ou tela) com
-vitrine pública dentro da Mostraí, pagando um plano de loja à Mostraí.
+vitrine pública dentro da Mostraí, em uma de três modalidades comerciais
+(por taxa, contrato Mensal ou contrato Anual+).
+
+**O funil** (migration 126, pedido do dono de 30/11/2026):
+
+```
+criar conta → candidatura com modalidade → aprovação no Admin
+  → pagamento (só Mensal/Anual+) → configuração da loja
+  → aprovação de CADA espaço → vitrine
+```
 Decisão do dono em 26/11/2026; exceção registrada no `CONSTRAINTS.md`
 ("Exceções registradas"). Auditoria e plano completos: os relatórios de
 26/11/2026 (`AUDITORIA-MARKETPLACE-LOJAS-2026-11-26.md`, fora do repositório).
@@ -15,26 +24,52 @@ Decisão do dono em 26/11/2026; exceção registrada no `CONSTRAINTS.md`
 | 3 — Lojas, planos e assinaturas da loja, vitrine e contato | **feita** (migration 123, `src/lojas/`) — desligada sem `MARKETPLACE_ATIVO=1` |
 | Telas e governança do Modo Vitrine | **feita** (migration 124): trava de moderação do Admin, retenção de 12 meses dos contatos, upload de logo/foto, Admin → Lojas (lojas, planos de loja, moderação), painel da dona (`/anunciante/minha-loja`), páginas `/marketplace` e `/loja/<slug>` — tudo desligado sem `MARKETPLACE_ATIVO=1` |
 | Refinamentos do Modo Vitrine | **feita** (migration 125): candidatura pela Home ("Criar minha loja") e aprovação no Admin, formatos/pacotes, benefícios, 4 status de disponibilidade, avaliações moderadas (nota inicial 5,0 · Novo), card enxuto e página `/loja/<slug>/<espaco>` — desligado sem `MARKETPLACE_ATIVO=1` |
+| Funil completo | **feita** (migration 126): modalidade na candidatura (taxa, Mensal, Anual+), condições comerciais estruturadas para a V2 do San Checkout, gate de pagamento (`aguardando_pagamento`), curadoria individual de cada espaço (fila no Admin, aprovar ou pedir ajuste com motivo, mudança crítica volta à fila), filtros/ordem/busca da vitrine, prévia de link (`og:*`) e compartilhar, anti-spam (campo isca e envio repetido), avisos no painel |
 | Telas de loja no player (modo Completo) | não feita — exige a Etapa 2 antes |
 | Venda ao comprador, pedido, split | **vetada** até a V2 do San Checkout (conta PJ, subcontas) |
 | Cobrança do plano de loja pelo San Checkout | não feita — o pagamento é registrado pelo Admin |
+| Cobrança da taxa por venda | não existe — não há venda pela plataforma até a V2; a loja por taxa fica na vitrine sem pagar nada à Mostraí até lá |
 
 ## Regras (o que o código garante)
 
 - **Isolamento da rede própria.** Tabelas próprias: `planos_loja`,
   `lojas`, `assinaturas_loja`, `assinaturas_loja_pagamentos`,
-  `lojas_espacos`, `lojas_contatos`, `lojas_eventos`.
+  `lojas_espacos`, `lojas_espacos_formatos`, `lojas_espacos_avaliacoes`,
+  `lojas_contatos`, `lojas_eventos`.
   - Nada lê ou escreve `planos`, `assinaturas`, `ciclos_contratados`,
     `obrigacoes_veiculacao`, `pontos`, `dispositivos` ou a playlist.
   - A única linha da Core que muda é `anunciantes.papeis`, que ganha o
     rótulo `loja`.
-  - Prova: `tests/marketplace-lojas.test.js`, teste "rede própria intacta".
-    A mesma tela e hora geram a mesma playlist antes e depois de existirem
-    lojas, e a conta anunciante que vira loja não ganha plano, assinatura,
-    ciclo nem obrigação.
+  - Prova: teste "rede própria intacta" em `tests/marketplace-lojas.test.js`
+    (caminho no contrato) e em `tests/marketplace-funil.test.js` (caminho
+    por taxa e a curadoria inteira). A mesma tela e hora geram a mesma
+    playlist antes e depois de existirem lojas, e a conta anunciante que vira
+    loja não ganha plano, assinatura, ciclo nem obrigação. As rotas da Core
+    passam pelo router do Marketplace sem ser tocadas, ligado ou desligado.
+- **Modalidade comercial** (migration 126). A empresa escolhe na
+  candidatura (`modalidade_solicitada`); o Admin confirma ou troca na
+  aprovação (`modalidade`):
+  - **Por taxa** — sem mensalidade. O Admin define na aprovação o
+    percentual da Mostraí sobre cada venda feita pela plataforma
+    (`lojas.taxa_percentual`, de 0 a 30%). A tarifa do meio de pagamento de
+    cada pedido é **sempre da loja**, sem isenção: `isencao_tarifa_gateway`
+    é travada em `false` no banco (CHECK) — isentar exige decisão nova e
+    migration nova. Como ainda não há venda pela plataforma (V2 do San
+    Checkout), nada é cobrado hoje.
+  - **Mensal** e **Anual+** — contrato por prazo (`assinaturas_loja`) com o
+    plano escolhido pelo Admin; o percentual para vendas futuras é o do
+    plano, copiado na assinatura.
+  - O banco amarra: percentual na loja só por taxa (CHECK
+    `lojas_taxa_da_modalidade`); `aguardando_pagamento` só no contrato.
+  - O Admin muda as condições depois ("Alterar condições…" na ficha): o
+    percentual, ou a modalidade — para o contrato, com uma assinatura ativa
+    daquela modalidade criada antes; para a taxa, com o percentual (a loja
+    que esperava o primeiro pagamento fica ativa na hora, sem pagamento
+    inventado).
 - **Plano de loja** (`planos_loja`):
   - **Mensal**, ou **Anual+** com 12 meses ou mais. Valores definidos no
-    Admin; nenhum vem de migration.
+    Admin; nenhum vem de migration — **o Admin cria os planos antes de
+    aprovar a primeira loja no contrato**.
   - `taxa_percentual` é o valor contratado para quando houver venda; nesta
     versão nada é cobrado por ele.
 - **Assinatura** (`assinaturas_loja`):
@@ -44,16 +79,48 @@ Decisão do dono em 26/11/2026; exceção registrada no `CONSTRAINTS.md`
   - uma ativa por loja; a renovação só depois de vencer, e a vencida vira
     `encerrada`;
   - pagamento registrado pelo Admin estende `pago_ate` e é imutável.
+- **Gate de pagamento** (migration 126). Aprovada no contrato, a loja fica
+  em `aguardando_pagamento` até o Admin registrar o primeiro pagamento:
+  - fora da vitrine (página, API e busca);
+  - o painel da dona abre só para ler, com as instruções (o contrato
+    aprovado, "combine o pagamento com a Mostraí" e o botão para o contato);
+    tudo o que configura a loja (perfil, logo, espaços, fotos, formatos)
+    responde 409 até lá;
+  - o botão de status do Admin não ativa (409): quem ativa é o pagamento
+    registrado (`registrarPagamento`, na mesma transação). Encerrar continua
+    possível.
+  - Por taxa não há gate: a aprovação já ativa e a dona configura a loja.
 - **Vitrine.** A loja aparece quando:
   - está `ativa`;
   - a conta não está suspensa nem excluída;
-  - a assinatura está ativa e vigente hoje;
-  - o último dia pago + a tolerância (`dias_tolerancia`) não passou.
+  - **por taxa**: só isso; **no contrato**: a assinatura está ativa e
+    vigente hoje, e o último dia pago + a tolerância (`dias_tolerancia`) não
+    passou.
 
   Fora disso ela some sozinha, sem tarefa agendada. A `situacao` calculada
-  diz o porquê: `na_vitrine`, `rascunho`, `suspensa`, `encerrada`,
-  `conta_indisponivel`, `sem_assinatura`, `aguardando_inicio`, `vencida`,
-  `inadimplente`.
+  diz o porquê: `na_vitrine`, `rascunho`, `aguardando_pagamento`,
+  `suspensa`, `encerrada`, `conta_indisponivel`, `sem_assinatura`,
+  `aguardando_inicio`, `vencida`, `inadimplente`.
+- **Curadoria de cada espaço** (migration 126). A dona não publica direto:
+  - "Enviar para aprovação" põe o espaço em `pendente_aprovacao` (com
+    `enviado_em`) e na fila do Admin (**Lojas → Espaços pendentes**, com
+    contador), do envio mais antigo para o mais novo, com fotos,
+    localização, formatos, benefícios e preços para conferir;
+  - o Admin **aprova** (vai a `publicado`, com `aprovado_em` e
+    `aprovado_por`) ou **pede ajuste** com motivo (3–500 caracteres; vai a
+    `ajuste_solicitado` e a dona vê o motivo no painel e reenvia);
+  - **mudança crítica num espaço aprovado** — nome, tipo, endereço, bairro,
+    cidade/UF, coordenadas, preço, foto nova, formato criado/editado/
+    removido — derruba a aprovação: o espaço na vitrine volta para a fila
+    (sai da vitrine até a revisão); a resposta diz `revisao_exigida: true` e
+    o painel avisa. Mudança comum (descrição, disponibilidade, benefícios,
+    medidas, ordem) e "mudar" para o mesmo valor não mexem na aprovação;
+  - pausar e voltar sem mudança crítica volta direto para a vitrine;
+    `ultima_aprovacao_em` mostra ao Admin que é reenvio;
+  - o banco não deixa `publicado` sem aprovação vigente (CHECK
+    `lojas_espacos_publicado_aprovado`), ajuste sem motivo nem fila sem
+    envio. Espaços já publicados antes da 126 contam como aprovados
+    (`aprovado_por = 'migration 126'`).
 - **Vitrine pública** mostra só o que é da vitrine: nunca documento, razão
   social, conta nem contrato.
 - **Contato** só para loja visível e espaço publicado dela. Fica com a loja
@@ -63,11 +130,13 @@ Decisão do dono em 26/11/2026; exceção registrada no `CONSTRAINTS.md`
     hora (`expurgarContatosAntigos`, iniciado em `src/server.js`). O
     formulário avisa o prazo a quem escreve.
 - **Moderação** (migration 124). O Admin **bloqueia** um espaço com motivo:
-  - o espaço sai da vitrine na hora (`pausado`) e a dona não o republica —
-    a rota dá 409 e o banco recusa (CHECK
-    `lojas_espacos_bloqueado_fora_da_vitrine`);
+  - o espaço sai da vitrine na hora (`pausado`), perde a aprovação e a dona
+    não o reenvia — a rota dá 409 e o banco recusa (CHECK
+    `lojas_espacos_bloqueado_fora_da_vitrine`); bloqueado na fila sai da
+    fila e não é aprovado;
   - ela continua editando o resto (descrição, foto) e vê o motivo no painel;
-  - **liberar** só destrava: o espaço segue pausado até a dona publicar;
+  - **liberar** só destrava: o espaço segue pausado e, para voltar, passa de
+    novo pela curadoria;
   - bloqueio e liberação ficam no histórico da loja (`lojas_eventos`).
 - **Imagens** (logo, foto do espaço) só por upload: tipo pelos bytes, até
   5 MB, no Storage da Mostraí (a CSP só mostra imagem de lá). URL livre no
@@ -81,9 +150,13 @@ Decisão do dono em 26/11/2026; exceção registrada no `CONSTRAINTS.md`
   - nasce em `rascunho`, com `candidatura_em` e endereço sugerido do nome
     fantasia (`-2`, `-3`… se já usado), **sem** o papel `loja` — o painel não
     abre (403) até a aprovação;
-  - o Admin aprova numa transação só: confirma (ou troca) o endereço, ativa,
-    dá o papel `loja` e cria o contrato do plano escolhido; qualquer falha
-    desfaz tudo;
+  - escolhe a modalidade (obrigatória: por taxa, Mensal ou Anual+);
+  - o Admin aprova numa transação só: confirma (ou troca) o endereço e a
+    modalidade, define o percentual (taxa) ou vincula o plano (Mensal/
+    Anual+, da mesma modalidade — senão 409), dá o papel `loja` e, no
+    contrato, cria a assinatura; por taxa a loja fica `ativa`, no contrato
+    `aguardando_pagamento`. Qualquer falha desfaz tudo. A loja criada pela
+    Mostraí ("Nova loja") passa pela mesma aprovação;
   - ou recusa com motivo (a conta vê); o cadastro da recusada é anonimizado
     em 6 meses. Uma loja por conta: a conta recusada não se candidata de novo
     sozinha (fala com a Mostraí).
@@ -99,7 +172,34 @@ Decisão do dono em 26/11/2026; exceção registrada no `CONSTRAINTS.md`
   pendentes e só a aprovada pelo Admin aparece e conta na média
   (`nota_media`/`avaliacoes_total`, recalculados na transação da moderação).
   Sem avaliação aprovada, a vitrine mostra **5,0 · Novo** (decisão do dono,
-  30/11/2026). Recusada sai em 6 meses.
+  30/11/2026), e a página do espaço explica que é a nota de partida, não de
+  cliente. Recusada sai em 6 meses. O mesmo nome no mesmo espaço em 24 h é
+  recusado (409).
+- **Vitrine: filtros, busca e ordem** (varredura de 30/11/2026). Cidade/UF
+  (só as cidades com espaço hoje, `GET /marketplace/api/filtros`), tipo de
+  mídia, disponibilidade (uma das quatro ou "com vaga" = disponível ou
+  parcialmente lotado), busca por nome do espaço, bairro, cidade ou loja
+  (curinga é texto), e ordem: **mais recentes** (aprovados por último,
+  padrão), **melhor avaliados** (média das aprovadas; o "5,0 · Novo" vai
+  para o fim) ou por cidade. Tudo no endereço (`?q=&cidade=&uf=&tipo=&
+  disponibilidade=&ordem=`): o link compartilhado abre filtrado. Estado
+  vazio diz se a vitrine está vazia (com o convite para criar loja) ou se o
+  filtro não achou nada (com "Limpar filtros").
+- **Compartilhar e prévia de link.** `/loja/<slug>` e
+  `/loja/<slug>/<espaco>` saem com `og:title`, `og:description`,
+  `og:image` (a foto do espaço, a logo da loja ou a marca da Mostraí — só
+  endereço `https`), `twitter:card` e `canonical`; botões "Compartilhar"
+  (compartilhamento do aparelho, ou copia) e "Copiar link".
+- **Anti-spam** dos formulários públicos (contato e avaliação), além do
+  limitador: campo isca `site` escondido (preenchido, a resposta é a de
+  sucesso e nada é gravado) e o mesmo pedido (e-mail e mensagem) para a
+  mesma loja em 10 minutos é recusado (409, com a mensagem clara de que já
+  foi enviado). Nenhum IP é guardado.
+- **Avisos.** Painel da dona: situação da candidatura e do pagamento, espaço
+  aprovado, em análise ou com ajuste pedido (com o motivo), pedidos não
+  lidos (contador). Admin: contadores de candidaturas, espaços pendentes de
+  aprovação e avaliações a moderar (`GET /admin/lojas/filas`; o
+  `/admin/resumo` da Core não muda).
 - **Card enxuto**: a vitrine e a página da loja mostram só foto, logo da
   loja, nome, estrelas e selo; descrição, formatos, benefícios, mapa,
   avaliações e o pedido ficam na página do espaço.
@@ -108,23 +208,33 @@ Decisão do dono em 26/11/2026; exceção registrada no `CONSTRAINTS.md`
 
 - **Admin → Lojas** (`public/admin/lojas.js`; o item só aparece com a
   chave ligada, via `GET /admin/marketplace/estado`):
-  - *Lojas*: lista com situação; ficha com status (ativar, suspender,
-    encerrar, com motivo), cadastro e logo, contrato (criar, renovar,
-    cancelar, registrar pagamento manual), espaços com bloquear/liberar,
+  - *Lojas*: lista com situação; ficha com aprovação (modalidade,
+    percentual ou plano), condições comerciais ("Alterar condições…"),
+    status (suspender, reativar, encerrar, com motivo), cadastro e logo,
+    contrato (criar, renovar, cancelar, registrar pagamento manual — o
+    primeiro ativa a loja que o aguardava), espaços com bloquear/liberar,
     contatos e histórico de assinaturas, pagamentos e eventos; nova loja
     a partir da busca de conta (põe o papel `loja`).
+  - *Candidaturas* (com contador): os dados da empresa e a modalidade
+    pedida; "Aprovar…" (endereço, modalidade, percentual ou plano, início)
+    ou "Recusar…" com motivo.
+  - *Espaços pendentes* (com contador): cada espaço enviado com foto, mapa,
+    formatos, benefícios e preço; "Aprovar" ou "Pedir ajuste…" com motivo.
   - *Planos de loja*: Mensal e Anual+ (criar, editar, ativar/desativar).
   - *Moderação*: todos os espaços, publicados primeiro, com bloquear/liberar.
 - **Painel da dona** (`/anunciante/minha-loja`, aba "Minha loja" do
-  painel da conta para quem tem o papel `loja`): situação do contrato com
-  avisos (vencido, inadimplente, fora da vitrine), espaços (criar, editar,
-  foto, publicar/pausar, arquivar — publicar desligado se bloqueado),
-  pedidos de orçamento (lido, respondido, responder por e-mail/WhatsApp) e
-  perfil (logo, nome, cor, descrição, contato, dados cadastrais).
-- **Público**: `/marketplace` (filtros de cidade e tipo) e `/loja/<slug>`
-  (cor e logo da loja, espaços, mapa por link do Google Maps, formulário de
-  contato). Sem checkout. `public/vitrine/`, páginas em
-  `src/lojas/paginas/`.
+  painel da conta para quem tem o papel `loja`): avisos no topo (pagamento
+  pendente com as instruções, espaços com ajuste pedido, pedidos não lidos),
+  modalidade e condições, situação do contrato (vencido, inadimplente, fora
+  da vitrine), espaços (criar, editar, foto, "Enviar para aprovação",
+  pausar, arquivar — com o status da curadoria e o motivo do ajuste; enviar
+  desligado se bloqueado), pedidos de orçamento (lido, respondido,
+  responder por e-mail/WhatsApp) e perfil (logo, nome, cor, descrição,
+  contato, dados cadastrais). Aguardando pagamento: tudo só para ler.
+- **Público**: `/marketplace` (busca, filtros, ordem e estados vazios),
+  `/loja/<slug>` (cor e logo da loja, espaços, compartilhar, formulário de
+  contato) e `/loja/<slug>/<espaco>`. Sem checkout. `public/vitrine/`,
+  páginas em `src/lojas/paginas/`.
 
 ## Rotas
 
@@ -147,10 +257,36 @@ Refinamentos (migration 125):
   `og:image` no HTML; formatos com "Quero este", benefícios, mapa,
   avaliações e o formulário de avaliação.
 
+## San Checkout V2 — de onde ler as condições
+
+A venda ao comprador e o split são vetados até a V2 (`CONSTRAINTS.md`). Quando
+ela existir, as condições de cada loja estão num lugar só:
+`repository.condicoesComerciais(lojaId)` (e `ficha.condicoes` na API do Admin
+e da dona):
+
+| Campo | De onde vem |
+|---|---|
+| `modalidade` | `lojas.modalidade` — `taxa`, `mensal` ou `anual` (aprovada) |
+| `modalidade_solicitada` | `lojas.modalidade_solicitada` — o pedido da candidatura |
+| `taxa_percentual` | por taxa: `lojas.taxa_percentual` (0–30%); no contrato: `assinaturas_loja.taxa_percentual` (copiado do plano) |
+| `origem_taxa` | `loja` ou `assinatura` |
+| `assinatura_id`, `plano_loja_id` | o contrato ativo (só no contrato) |
+| `isencao_tarifa_gateway` | `lojas.isencao_tarifa_gateway` — sempre `false` (CHECK): a tarifa do meio de pagamento é da loja |
+
+Cada mudança fica em `lojas_eventos` (`loja_aprovada`,
+`condicoes_comerciais`), com quem fez e quando.
+
 ## Limites conhecidos desta versão
 
-- **Contato.** O limitador da Mostraí (`limiteTentativas`) conta erros por
-  IP, não envios certos — o mesmo do formulário de contato do site.
+- **Contato e avaliação.** O limitador da Mostraí (`limiteTentativas`) conta
+  **toda** requisição por IP e rota — 10 a cada 15 minutos, no banco —, não
+  só os erros (a versão anterior deste texto dizia "erros", e estava
+  errada). A rota é a declarada (`/marketplace/api/lojas/:slug/contato`):
+  o teto vale para o mesmo IP somando todas as lojas. Junto vêm o campo isca
+  e a recusa do envio repetido.
+- **Modalidade por taxa.** Sem venda pela plataforma até a V2, a loja por
+  taxa fica na vitrine sem pagar nada à Mostraí: o percentual está gravado,
+  mas não há sobre o que cobrar.
 - **Plano de loja.** Não é cobrado pelo Checkout: o Admin registra o
   pagamento à mão.
 - **Avaliação.** Não exige conta nem prova de contratação: o filtro é a
@@ -161,13 +297,19 @@ Refinamentos (migration 125):
 
 ## Decisões do dono ainda abertas
 
-1. Ligar `MARKETPLACE_ATIVO=1` em produção (hoje desligado).
+1. ~~Ligar `MARKETPLACE_ATIVO=1` em produção~~ — autorizado pelo dono em
+   30/11/2026, junto do funil (ver `.ia/HANDOFF.md` para o estado).
 2. Cobrar o plano de loja pelo San Checkout (assinatura de contratante próprio).
 3. Modo Completo (tela de loja no player): só depois da Etapa 2.
-4. V2 do San Checkout para a venda ao comprador.
-5. Termos de Uso da loja e menção da vitrine na Política de Privacidade
-   (contato de terceiro, 12 meses; avaliação pública com nome; candidatura
-   recusada anonimizada em 6 meses) — texto jurídico é do dono, antes de ligar.
+4. V2 do San Checkout para a venda ao comprador (e, com ela, a cobrança da
+   taxa por venda).
+5. Termos de Uso e Política de Privacidade: as seções do Marketplace foram
+   escritas a pedido do dono em 30/11/2026 (Termos §7, Política §§2, 4, 5,
+   6 e 7; versões anteriores em `public/legal/`). **Revisão por advogado
+   recomendada** antes de divulgar o Marketplace; quem já tinha conta deve
+   ser avisado da mudança.
 6. A nota inicial "5,0 · Novo" sem avaliação real: decidida pelo dono em
-   30/11/2026; vale o jurídico conferir junto dos Termos (pode ser lida como
-   nota de verdade).
+   30/11/2026; os Termos e a página do espaço dizem que é nota de partida —
+   vale o jurídico conferir.
+7. Isentar alguma loja da tarifa do meio de pagamento: hoje travado no banco
+   (decisão do dono: sem isenção).

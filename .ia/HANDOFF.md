@@ -1,6 +1,36 @@
 # Current Handoff
 
 ## Updated
+2026-11-30 — **Marketplace: o funil completo** (pedido do dono), branch
+`claude/beautiful-faraday-cjq1nt-marketplace-funil` (sobre a `main` com os
+PRs #168 e #169 incorporados, `818f77b`). Migration 126 (só colunas e regras
+de `lojas`/`lojas_espacos`). Funil: candidatura com modalidade (taxa, Mensal,
+Anual+) → aprovação no Admin (taxa: ativa na hora com o percentual; contrato:
+`aguardando_pagamento` até o primeiro pagamento) → configuração → cada
+espaço pela curadoria (fila "Espaços pendentes", aprovar ou pedir ajuste com
+motivo) → vitrine. Mais: filtros/ordem/busca, `og:*` + compartilhar,
+anti-spam (campo isca `site`, pedido repetido), avisos no painel, Termos §7 e
+Política (versões anteriores em `public/legal/`). Merge, migration em
+produção e `MARKETPLACE_ATIVO=1` autorizados pelo dono nesta tarefa — o
+estado real fica no relatório da sessão e no PR.
+Não desfazer sem contexto:
+- ativar loja em rascunho é a APROVAÇÃO (`aprovarLoja`) e sair de
+  `aguardando_pagamento` é o PAGAMENTO (`registrarPagamento`): o botão de
+  status não faz nenhum dos dois (409 com a mensagem);
+- loja por taxa fica na vitrine SEM contrato (`visivelSql`); sem venda pela
+  plataforma até a V2, ela não paga nada — decisão consciente, está nos Termos;
+- `isencao_tarifa_gateway` é travada em falso por CHECK (decisão do dono:
+  a tarifa do meio de pagamento é sempre da loja);
+- `publicado` exige `aprovado_em` (CHECK): mudança crítica (nome, tipo,
+  endereço, bairro, cidade/UF, coordenadas, preço, foto, formatos) derruba a
+  aprovação — `CAMPOS_CRITICOS` e `invalidarAprovacao`; bloqueio também derruba;
+- o gate da configuração é middleware de rota (`exigirConfiguravel`), não do
+  repositório: o Admin e os testes configuram pelo repositório;
+- coordenadas com 6 casas (`decimal(..., {casas: 6})`): antes arredondava a 2
+  e deslocava o mapa em ~1 km;
+- os testes HTTP do funil usam `trust proxy` para não dividir o balde do
+  limitador (no banco, IP+rota) de 127.0.0.1 com os outros arquivos.
+
 2026-11-30 — **Marketplace: refinamentos do Modo Vitrine**, branch
 `claude/beautiful-faraday-cjq1nt-marketplace-refinos` (sobre a `main` com o
 PR #167 incorporado em `d47b8da`), PR em rascunho, sem merge nem deploy.

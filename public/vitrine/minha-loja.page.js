@@ -34,6 +34,8 @@
   }
 
   let LOJA = null;
+  const REVISAO =
+    'O espaço voltou para a aprovação da Mostraí: mudança em nome, tipo, endereço, foto, preço ou formatos de espaço aprovado passa por nova revisão (ele sai da vitrine até lá).';
 
   // ------------------------------------------------------------ situação
   const SITUACOES = {
@@ -42,7 +44,16 @@
       'Sua loja está no Marketplace',
       'Os espaços publicados aparecem na vitrine e na página da loja.',
     ],
-    rascunho: ['pendente', 'Loja em preparação', 'Monte o perfil e os espaços. A Mostraí ativa a loja e o contrato.'],
+    rascunho: [
+      'pendente',
+      'Loja em preparação',
+      'Monte o perfil e os espaços e envie-os para aprovação. A Mostraí aprova a loja e as condições comerciais.',
+    ],
+    aguardando_pagamento: [
+      'pendente',
+      'Aprovada — aguardando o pagamento',
+      'A Mostraí aprovou a sua loja no contrato abaixo. Combine o pagamento com a Mostraí: assim que ele for registrado, o painel libera o perfil, os espaços e a vitrine.',
+    ],
     suspensa: ['err', 'Loja suspensa pela Mostraí', ''],
     encerrada: ['err', 'Loja encerrada', 'O contrato terminou. Fale com a Mostraí para voltar.'],
     conta_indisponivel: ['err', 'Conta indisponível', 'A conta dona da loja está suspensa. Fale com a Mostraí.'],
@@ -62,32 +73,90 @@
     let texto = textoPadrao;
     if (l.situacao === 'suspensa') texto = l.motivo_status ? `Motivo: ${l.motivo_status}` : 'Fale com a Mostraí.';
     if (l.situacao === 'aguardando_inicio' && a) texto = `A loja entra na vitrine em ${dia(a.inicio)}.`;
-    const contrato = a
-      ? `<dl class="loja-contrato">
-          <div><dt>Plano</dt><dd>${esc(a.modalidade === 'anual' ? 'Anual' : 'Mensal')} · ${esc(a.prazo_meses)} ${Number(a.prazo_meses) === 1 ? 'mês' : 'meses'}</dd></div>
+    const c = l.condicoes || {};
+    const moeda = (v) => Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    const contrato =
+      c.modalidade === 'taxa'
+        ? `<dl class="loja-contrato">
+          <div><dt>Modalidade</dt><dd>Por taxa · sem mensalidade</dd></div>
+          <div><dt>Taxa da Mostraí</dt><dd>${esc(V.notaBR(c.taxa_percentual ?? 0))}% por venda pela plataforma</dd></div>
+          <div><dt>Meio de pagamento</dt><dd>tarifa de cada pedido por conta da loja</dd></div>
+        </dl>
+        <p class="u-dim u-fs-78 u-m-0">Enquanto a venda pela plataforma não estiver disponível, a vitrine capta pedidos de orçamento e não há cobrança.</p>`
+        : a
+          ? `<dl class="loja-contrato">
+          <div><dt>Plano</dt><dd>${esc(a.modalidade === 'anual' ? 'Anual+' : 'Mensal')} · ${esc(a.prazo_meses)} ${Number(a.prazo_meses) === 1 ? 'mês' : 'meses'}</dd></div>
+          <div><dt>Valor</dt><dd>${esc(moeda(a.valor_mensal))} por mês</dd></div>
           <div><dt>Vigência</dt><dd>${dia(a.inicio)} a ${dia(a.fim)}</dd></div>
           <div><dt>Pago até</dt><dd>${a.pago_ate ? dia(a.pago_ate) : 'nenhum pagamento registrado'}</dd></div>
         </dl>`
-      : '';
+          : '';
+    const pagar =
+      l.situacao === 'aguardando_pagamento'
+        ? '<p class="u-m-0"><a class="btn primary mini" href="/contato.html">Falar com a Mostraí sobre o pagamento</a></p>'
+        : '';
     $('situacaoLoja').innerHTML = `
       <div class="loja-situacao loja-situacao-${tipo}">
         <p class="section-eyebrow">${esc(l.nome)} · /loja/${esc(l.slug)}</p>
         <h1>${esc(titulo)}</h1>
         ${texto ? `<p>${esc(texto)}</p>` : ''}
         ${contrato}
+        ${pagar}
       </div>`;
+    desenharAvisos(l);
     const link = $('linkPublico');
     link.href = `/loja/${encodeURIComponent(l.slug)}`;
     link.hidden = l.situacao !== 'na_vitrine';
   }
 
+  // Avisos do painel (varredura de 30/11/2026): o que pede ação da dona.
+  function desenharAvisos(l) {
+    const espacos = l.espacos || [];
+    const ajuste = espacos.filter((e) => e.status === 'ajuste_solicitado');
+    const fila = espacos.filter((e) => e.status === 'pendente_aprovacao');
+    const novos = l.contatos?.novos || 0;
+    const itens = [];
+    if (ajuste.length) {
+      itens.push(
+        `<li class="aviso-err"><b>${ajuste.length} ${ajuste.length === 1 ? 'espaço precisa' : 'espaços precisam'} de ajuste</b>: ${ajuste
+          .map((e) => esc(e.nome))
+          .join(', ')}. Veja o motivo no card, ajuste e envie de novo.</li>`,
+      );
+    }
+    if (fila.length) {
+      itens.push(
+        `<li><b>${fila.length} ${fila.length === 1 ? 'espaço em análise' : 'espaços em análise'}</b> pela Mostraí. Eles entram na vitrine quando forem aprovados.</li>`,
+      );
+    }
+    if (novos) {
+      itens.push(
+        `<li class="aviso-ok"><b>${novos} ${novos === 1 ? 'pedido de orçamento novo' : 'pedidos de orçamento novos'}</b> esperando resposta. <a href="#tituloContatos">Ver pedidos</a>.</li>`,
+      );
+    }
+    $('avisosLoja').innerHTML = itens.length ? `<ul class="lista-avisos">${itens.join('')}</ul>` : '';
+    $('contadorContatos').textContent = novos ? `${novos} ${novos === 1 ? 'novo' : 'novos'}` : '';
+    $('contadorContatos').hidden = !novos;
+  }
+
   // ------------------------------------------------------------ espaços
   const STATUS = {
-    publicado: ['badge-ok', 'Publicado'],
+    publicado: ['badge-ok', 'Na vitrine'],
+    pendente_aprovacao: ['badge-info', 'Em análise'],
+    ajuste_solicitado: ['badge-err', 'Ajuste solicitado'],
     rascunho: ['badge-neutro', 'Rascunho'],
     pausado: ['badge-pendente', 'Pausado'],
     arquivado: ['badge-neutro', 'Arquivado'],
   };
+
+  // O botão principal do card, pelo status (a curadoria decide o resto no servidor).
+  function botaoPrincipal(e, bloqueado) {
+    const b = (acao, texto, primario = true) =>
+      `<button type="button" class="btn ${primario ? 'primary' : 'ghost'} mini" data-acao="${acao}" data-id="${e.id}"${bloqueado ? ' disabled title="Bloqueado pela Mostraí"' : ''}>${texto}</button>`;
+    if (e.status === 'publicado') return b('despublicar', 'Tirar da vitrine', false);
+    if (e.status === 'pendente_aprovacao') return b('cancelar', 'Cancelar envio', false);
+    if (e.status === 'pausado' && e.aprovado_em) return b('publicar', 'Voltar à vitrine');
+    return b('publicar', 'Enviar para aprovação');
+  }
 
   const opcoesDisp = (atual) =>
     Object.entries(V.DISPONIBILIDADE)
@@ -105,10 +174,13 @@
       .map((e) => {
         const [classe, rotulo] = STATUS[e.status] || ['badge-neutro', e.status];
         const bloqueado = Boolean(e.bloqueado_admin_em);
-        const publicar =
-          e.status === 'publicado'
-            ? `<button type="button" class="btn ghost mini" data-acao="despublicar" data-id="${e.id}">Tirar da vitrine</button>`
-            : `<button type="button" class="btn primary mini" data-acao="publicar" data-id="${e.id}"${bloqueado ? ' disabled title="Bloqueado pela Mostraí"' : ''}>Publicar</button>`;
+        const publicar = botaoPrincipal(e, bloqueado);
+        const revisao =
+          e.status === 'ajuste_solicitado'
+            ? `<p class="espaco-bloqueio"><b>Ajuste pedido pela Mostraí:</b> ${esc(e.revisao_motivo)}</p>`
+            : e.status === 'pendente_aprovacao'
+              ? `<p class="u-dim u-fs-78 u-m-0">Na fila da Mostraí desde ${esc(dia(e.enviado_em))}.</p>`
+              : '';
         return `<article class="ponto-card espaco-card espaco-gestao">
           <div class="ponto-card-media">${V.foto(e.foto_url, e.nome)}</div>
           <div class="espaco-selos"><span class="badge ${classe}">${rotulo}</span>${
@@ -126,6 +198,7 @@
               : V.precoTexto(e),
           )}</b></p>
           ${bloqueado ? `<p class="espaco-bloqueio">${esc(e.bloqueado_motivo)}. Só a Mostraí libera a volta para a vitrine.</p>` : ''}
+          ${revisao}
           <div class="espaco-acoes">
             ${publicar}
             <button type="button" class="btn ghost mini" data-acao="editar" data-id="${e.id}">Editar</button>
@@ -207,6 +280,7 @@
       desenharEspacos(loja.espacos || []);
       desenharContatos(contatos);
       desenharPerfil(loja);
+      travarConfiguracao(loja.status);
     } catch (err) {
       mostrarSemLoja(err);
     }
@@ -229,6 +303,23 @@
     $('btnNovoEspaco').hidden = true;
   }
 
+  // Gate de pagamento (migration 126): no contrato, perfil e espaços abrem
+  // depois do pagamento registrado; loja encerrada não se edita. O servidor
+  // recusa do mesmo jeito (409) — aqui é só para não oferecer o que não vai.
+  function travarConfiguracao(status) {
+    const travada = status === 'aguardando_pagamento' || status === 'encerrada';
+    $('btnNovoEspaco').hidden = travada;
+    for (const el of $('formLojaPerfil').querySelectorAll('input, textarea, select, button')) el.disabled = travada;
+    $('avisoTrava').hidden = !travada;
+    $('avisoTrava').textContent =
+      status === 'aguardando_pagamento'
+        ? 'Perfil e espaços abrem depois da confirmação do pagamento pela Mostraí.'
+        : 'Loja encerrada: perfil e espaços ficam só para consulta.';
+    if (travada && !(LOJA?.espacos || []).length) {
+      $('listaEspacos').innerHTML = `<p class="empty-state">${esc($('avisoTrava').textContent)}</p>`;
+    }
+  }
+
   // ------------------------------------------------------------ diálogo do espaço
   const dlg = $('dlgEspaco');
   const formEspaco = $('formEspaco');
@@ -244,6 +335,7 @@
     $('tituloDlgEspaco').textContent = espaco ? 'Editar espaço' : 'Novo espaço';
     $('linhaSlug').hidden = Boolean(espaco);
     formEspaco.querySelector('[data-msg]').textContent = '';
+    $('avisoRevisao').hidden = !espaco?.aprovado_em;
     if (espaco) {
       for (const campo of [
         'nome',
@@ -302,15 +394,19 @@
     msg.textContent = 'Salvando...';
     msg.className = 'form-msg';
     try {
+      let aviso = '';
       if (editando) {
         delete dados.slug;
-        await api(`/conta/loja/espacos/${editando.id}`, { method: 'PATCH', body: JSON.stringify(dados) });
+        const r = await api(`/conta/loja/espacos/${editando.id}`, { method: 'PATCH', body: JSON.stringify(dados) });
+        if (r.revisao_exigida) aviso = REVISAO;
       } else {
         if (!dados.slug) dados.slug = slugDe(dados.nome);
         await api('/conta/loja/espacos', { method: 'POST', body: JSON.stringify(dados) });
+        aviso = 'Espaço salvo como rascunho. Quando estiver pronto, clique em "Enviar para aprovação" no card.';
       }
       dlg.close();
       await carregar();
+      if (aviso) informar(aviso);
     } catch (err) {
       msg.textContent = err.message;
       msg.className = 'form-msg err';
@@ -333,11 +429,14 @@
       fotoDoEspaco = espaco.id;
       return $('arqFotoEspaco')?.click();
     }
-    const status = { publicar: 'publicado', despublicar: 'pausado', arquivar: 'arquivado' }[acao];
+    const status = { publicar: 'publicado', despublicar: 'pausado', arquivar: 'arquivado', cancelar: 'rascunho' }[acao];
     b.disabled = true;
     try {
-      await api(`/conta/loja/espacos/${espaco.id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
+      const r = await api(`/conta/loja/espacos/${espaco.id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
       await carregar();
+      if (acao === 'publicar' && r.status === 'pendente_aprovacao') {
+        informar('Espaço enviado para aprovação. A Mostraí revisa e ele entra na vitrine quando for aprovado.');
+      }
     } catch (err) {
       b.disabled = false;
       alertar(err.message);
@@ -363,8 +462,9 @@
     const corpo = new FormData();
     corpo.append('arquivo', ev.target.files[0]);
     try {
-      await api(`/conta/loja/espacos/${fotoDoEspaco}/foto`, { method: 'POST', body: corpo });
+      const r = await api(`/conta/loja/espacos/${fotoDoEspaco}/foto`, { method: 'POST', body: corpo });
       await carregar();
+      if (r.revisao_exigida) informar(REVISAO);
     } catch (err) {
       alertar(err.message);
     }
@@ -444,10 +544,14 @@
     if (rm) {
       rm.disabled = true;
       try {
-        await api(`/conta/loja/formatos/${rm.dataset.formatoRemover}`, { method: 'DELETE' });
+        const r = await api(`/conta/loja/formatos/${rm.dataset.formatoRemover}`, { method: 'DELETE' });
         await carregar();
         limparFormato();
         desenharFormatos();
+        if (r.revisao_exigida) {
+          formF.querySelector('[data-msg]').textContent = REVISAO;
+          formF.querySelector('[data-msg]').className = 'form-msg ok';
+        }
       } catch (err) {
         rm.disabled = false;
         formF.querySelector('[data-msg]').textContent = err.message;
@@ -471,15 +575,16 @@
     msg.textContent = 'Salvando...';
     msg.className = 'form-msg';
     try {
-      if (formatoEditando) {
-        await api(`/conta/loja/formatos/${formatoEditando}`, { method: 'PATCH', body: JSON.stringify(dados) });
-      } else {
-        await api(`/conta/loja/espacos/${espacoDosFormatos}/formatos`, { method: 'POST', body: JSON.stringify(dados) });
-      }
+      const r = formatoEditando
+        ? await api(`/conta/loja/formatos/${formatoEditando}`, { method: 'PATCH', body: JSON.stringify(dados) })
+        : await api(`/conta/loja/espacos/${espacoDosFormatos}/formatos`, {
+            method: 'POST',
+            body: JSON.stringify(dados),
+          });
       await carregar();
       limparFormato();
       desenharFormatos();
-      msg.textContent = 'Formato salvo.';
+      msg.textContent = r.revisao_exigida ? `Formato salvo. ${REVISAO}` : 'Formato salvo.';
       msg.className = 'form-msg ok';
     } catch (err) {
       msg.textContent = err.message;
@@ -500,13 +605,15 @@
     }
   });
 
-  // Erro de ação: o mesmo lugar de mensagem do perfil, perto do topo.
-  function alertar(texto) {
-    const m = $('msgLojaPerfil');
+  // Mensagem de ação, no topo do painel (junto dos avisos).
+  function mensagemDoPainel(texto, tipo) {
+    const m = $('msgPainel');
     m.textContent = texto;
-    m.className = 'form-msg err';
+    m.className = `form-msg ${tipo}`;
     m.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
+  const alertar = (texto) => mensagemDoPainel(texto, 'err');
+  const informar = (texto) => mensagemDoPainel(texto, 'ok');
 
   // ------------------------------------------------------------ perfil: salvar e logo
   $('formLojaPerfil').addEventListener('submit', async (ev) => {
