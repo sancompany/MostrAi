@@ -52,6 +52,7 @@ async function exportarConta(anuncianteId) {
     lojaDaConta,
     assinaturasDaLoja,
     espacosDaLoja,
+    formatosDosEspacos,
   ] = await Promise.all([
     q('SELECT * FROM pontos WHERE anunciante_id = $1 ORDER BY id'),
     q(`SELECT id, arquivo_original_url, arquivo_normalizado_url, thumbnail_url,
@@ -144,6 +145,10 @@ async function exportarConta(anuncianteId) {
                                FROM assinaturas_loja_pagamentos p WHERE p.assinatura_id = s.id), '[]') AS pagamentos
          FROM assinaturas_loja s JOIN lojas l ON l.id = s.loja_id WHERE l.conta_id = $1 ORDER BY s.id`),
     q(`SELECT e.* FROM lojas_espacos e JOIN lojas l ON l.id = e.loja_id WHERE l.conta_id = $1 ORDER BY e.id`),
+    // Formatos/pacotes dos espaços (migration 125). As avaliações são de quem
+    // avaliou, como os contatos — ficam de fora.
+    q(`SELECT f.* FROM lojas_espacos_formatos f JOIN lojas_espacos e ON e.id = f.espaco_id JOIN lojas l ON l.id = e.loja_id
+        WHERE l.conta_id = $1 ORDER BY f.id`),
   ]);
 
   return {
@@ -180,6 +185,7 @@ async function exportarConta(anuncianteId) {
     loja_no_marketplace: lojaDaConta,
     assinaturas_da_loja: assinaturasDaLoja,
     espacos_da_loja: espacosDaLoja,
+    formatos_dos_espacos: formatosDosEspacos,
   };
 }
 

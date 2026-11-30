@@ -14,6 +14,7 @@ Decisão do dono em 26/11/2026; exceção registrada no `CONSTRAINTS.md`
 | 2 — Filtro central `loja_id IS NULL` nas 15 consultas que vazam | **não feita** — não é necessária enquanto nenhum espaço de loja vira `pontos`/`dispositivos` (modo Completo) |
 | 3 — Lojas, planos e assinaturas da loja, vitrine e contato | **feita** (migration 123, `src/lojas/`) — desligada sem `MARKETPLACE_ATIVO=1` |
 | Telas e governança do Modo Vitrine | **feita** (migration 124): trava de moderação do Admin, retenção de 12 meses dos contatos, upload de logo/foto, Admin → Lojas (lojas, planos de loja, moderação), painel da dona (`/anunciante/minha-loja`), páginas `/marketplace` e `/loja/<slug>` — tudo desligado sem `MARKETPLACE_ATIVO=1` |
+| Refinamentos do Modo Vitrine | **feita** (migration 125): candidatura pela Home ("Criar minha loja") e aprovação no Admin, formatos/pacotes, benefícios, 4 status de disponibilidade, avaliações moderadas (nota inicial 5,0 · Novo), card enxuto e página `/loja/<slug>/<espaco>` — desligado sem `MARKETPLACE_ATIVO=1` |
 | Telas de loja no player (modo Completo) | não feita — exige a Etapa 2 antes |
 | Venda ao comprador, pedido, split | **vetada** até a V2 do San Checkout (conta PJ, subcontas) |
 | Cobrança do plano de loja pelo San Checkout | não feita — o pagamento é registrado pelo Admin |
@@ -75,6 +76,34 @@ Decisão do dono em 26/11/2026; exceção registrada no `CONSTRAINTS.md`
   está em `rascunho`; depois de ativa, só o Admin muda. O endereço
   `/loja/<slug>` nunca muda (link divulgado quebraria).
 
+- **Candidatura** (migration 125). A empresa pede a loja pela própria conta
+  (`/anunciante/criar-loja`, botão da Home e do menu):
+  - nasce em `rascunho`, com `candidatura_em` e endereço sugerido do nome
+    fantasia (`-2`, `-3`… se já usado), **sem** o papel `loja` — o painel não
+    abre (403) até a aprovação;
+  - o Admin aprova numa transação só: confirma (ou troca) o endereço, ativa,
+    dá o papel `loja` e cria o contrato do plano escolhido; qualquer falha
+    desfaz tudo;
+  - ou recusa com motivo (a conta vê); o cadastro da recusada é anonimizado
+    em 6 meses. Uma loja por conta: a conta recusada não se candidata de novo
+    sozinha (fala com a Mostraí).
+- **Disponibilidade** do espaço (`disponivel`, `parcialmente_lotado`,
+  `temporariamente_indisponivel`, `indisponivel`) é o selo da vitrine e não
+  mexe na publicação: o espaço publicado e indisponível continua na vitrine
+  com o selo.
+- **Formatos/pacotes** por espaço (até 20): nome, duração (s), exibições por
+  hora e preço por período — ou sob consulta. O pedido de orçamento pode
+  apontar um formato do espaço; o nome fica copiado no pedido.
+- **Benefícios**: até 12 itens por espaço.
+- **Avaliações**: qualquer visitante avalia (limitador por IP); entram
+  pendentes e só a aprovada pelo Admin aparece e conta na média
+  (`nota_media`/`avaliacoes_total`, recalculados na transação da moderação).
+  Sem avaliação aprovada, a vitrine mostra **5,0 · Novo** (decisão do dono,
+  30/11/2026). Recusada sai em 6 meses.
+- **Card enxuto**: a vitrine e a página da loja mostram só foto, logo da
+  loja, nome, estrelas e selo; descrição, formatos, benefícios, mapa,
+  avaliações e o pedido ficam na página do espaço.
+
 ## Telas
 
 - **Admin → Lojas** (`public/admin/lojas.js`; o item só aparece com a
@@ -101,12 +130,34 @@ Decisão do dono em 26/11/2026; exceção registrada no `CONSTRAINTS.md`
 
 `docs/api.md`, seção "Marketplace de Lojas".
 
+Refinamentos (migration 125):
+
+- **Home e menu**: "Criar minha loja" na Home e "Marketplace" no menu
+  público; "Criar loja" no menu da conta sem loja — só com a chave ligada
+  (`GET /marketplace/api/estado`, guardado 5 min na aba).
+- **Criar minha loja** (`/anunciante/criar-loja`, layout público): sem
+  sessão, leva a criar conta ou entrar; com sessão, o formulário ou o
+  andamento da candidatura.
+- **Admin → Lojas → Candidaturas** (com contador): os dados para conferir e
+  o "Aprovar…" (endereço, plano, início). **Avaliações** (com contador):
+  aprovar ou recusar.
+- **Painel da dona**: disponibilidade no próprio card, benefícios no diálogo
+  do espaço e o diálogo **Formatos**.
+- **Página do espaço** `/loja/<slug>/<espaco>`: título, descrição e
+  `og:image` no HTML; formatos com "Quero este", benefícios, mapa,
+  avaliações e o formulário de avaliação.
+
 ## Limites conhecidos desta versão
 
 - **Contato.** O limitador da Mostraí (`limiteTentativas`) conta erros por
   IP, não envios certos — o mesmo do formulário de contato do site.
 - **Plano de loja.** Não é cobrado pelo Checkout: o Admin registra o
   pagamento à mão.
+- **Avaliação.** Não exige conta nem prova de contratação: o filtro é a
+  moderação do Admin e o limitador por IP.
+- **Volta do login.** O login só volta para páginas `.html`; quem entra pelo
+  "Criar minha loja" sem sessão cai no Painel e segue pelo botão "Criar loja"
+  do menu (o login da Core não foi mexido).
 
 ## Decisões do dono ainda abertas
 
@@ -115,4 +166,8 @@ Decisão do dono em 26/11/2026; exceção registrada no `CONSTRAINTS.md`
 3. Modo Completo (tela de loja no player): só depois da Etapa 2.
 4. V2 do San Checkout para a venda ao comprador.
 5. Termos de Uso da loja e menção da vitrine na Política de Privacidade
-   (contato de terceiro, 12 meses) — texto jurídico é do dono, antes de ligar.
+   (contato de terceiro, 12 meses; avaliação pública com nome; candidatura
+   recusada anonimizada em 6 meses) — texto jurídico é do dono, antes de ligar.
+6. A nota inicial "5,0 · Novo" sem avaliação real: decidida pelo dono em
+   30/11/2026; vale o jurídico conferir junto dos Termos (pode ser lida como
+   nota de verdade).

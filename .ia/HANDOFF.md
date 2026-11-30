@@ -1,6 +1,27 @@
 # Current Handoff
 
 ## Updated
+2026-11-30 — **Marketplace: refinamentos do Modo Vitrine**, branch
+`claude/beautiful-faraday-cjq1nt-marketplace-refinos` (sobre a `main` com o
+PR #167 incorporado em `d47b8da`), PR em rascunho, sem merge nem deploy.
+`MARKETPLACE_ATIVO` segue AUSENTE em produção. Migration 125 (só colunas e
+tabelas do Marketplace). Candidatura pela Home → fila do Admin → aprovação
+(endereço + plano; ativa + papel `loja` + contrato numa transação),
+formatos/pacotes, benefícios, 4 status de disponibilidade, avaliações
+moderadas (5,0 · Novo), card enxuto e `/loja/<slug>/<espaco>`.
+Não desfazer sem contexto:
+- candidatura NÃO dá o papel `loja` — o painel exige o papel (403 até aprovar);
+- disponibilidade é coluna à parte de `status`: "indisponível" continua na
+  vitrine com selo; pausado/arquivado é que tira;
+- só avaliação APROVADA aparece e conta; a média é cache recalculado na
+  moderação (CHECK `lojas_espacos_nota_coerente`);
+- os contadores do Admin vêm de `/admin/lojas/filas` (o `/admin/resumo` da
+  Core não foi mexido);
+- `formPerfil`/`msgPerfil` do painel da loja viraram `formLojaPerfil`/
+  `msgLojaPerfil`: colidiam com o diálogo de perfil da conta (perfil.js).
+Também: PR #168 (teste 30c da distribuição usava o relógio do banco; a CI da
+`main` está vermelha por isso desde 27/11, sem relação com o Marketplace).
+
 2026-11-26 — **Marketplace: telas e governança do Modo Vitrine**, branch
 `claude/beautiful-faraday-cjq1nt-marketplace-telas` (sobre a `main` com o
 PR #166 já incorporado), PR em rascunho, sem merge nem deploy.

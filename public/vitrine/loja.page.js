@@ -1,5 +1,6 @@
 // /loja/<slug> — a página pública da loja: perfil (logo, cor, descrição,
-// contato), espaços publicados e o pedido de orçamento. O servidor só entrega
+// contato), os espaços publicados (cards enxutos: cada um leva à página dele,
+// /loja/<slug>/<espaco>) e o pedido de orçamento geral. O servidor só entrega
 // esta página enquanto a loja está na vitrine; os dados vêm de
 // GET /marketplace/api/lojas/<slug>.
 (() => {
@@ -28,28 +29,13 @@
       .join(' · ');
     const espacos = l.espacos || [];
     $('espacos').innerHTML = espacos.length
-      ? espacos
-          .map((e) =>
-            V.cartao(e, {
-              acao: `<button type="button" class="btn ghost mini" data-interesse="${esc(e.slug)}">Tenho interesse</button>`,
-            }),
-          )
-          .join('')
+      ? espacos.map((e) => V.cartao(e)).join('')
       : '<p class="empty-state">Esta loja ainda não publicou espaços. Mande uma mensagem pelo formulário abaixo.</p>';
     selEspaco.insertAdjacentHTML(
       'beforeend',
       espacos.map((e) => `<option value="${esc(e.slug)}">${esc(e.nome)}</option>`).join(''),
     );
   }
-
-  // "Tenho interesse": escolhe o espaço no formulário e leva até ele.
-  $('espacos').addEventListener('click', (ev) => {
-    const b = ev.target.closest('[data-interesse]');
-    if (!b) return;
-    selEspaco.value = b.dataset.interesse;
-    $('secaoContato').scrollIntoView({ behavior: 'smooth', block: 'start' });
-    $('nome').focus({ preventScroll: true });
-  });
 
   fetch(`${API_BASE_URL}/marketplace/api/lojas/${encodeURIComponent(slug)}`)
     .then((r) => {

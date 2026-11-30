@@ -46,24 +46,67 @@
     </div>`;
   }
 
-  // Card de espaço da vitrine. `loja`: mostra de qual loja é (página geral).
-  // `acao`: HTML extra no pé do card (botão de interesse na página da loja).
-  function cartao(e, { loja = false, acao = '' } = {}) {
-    const fluxo = e.fluxo_estimado_mensal
-      ? `<span>${Number(e.fluxo_estimado_mensal).toLocaleString('pt-BR')} pessoas/mês (estimativa)</span>`
-      : '';
-    return `<article class="ponto-card espaco-card">
-      <div class="ponto-card-media">${foto(e.foto_url, e.nome)}</div>
-      <span class="badge badge-info">${esc(TIPOS[e.tipo] || e.tipo)}</span>
-      <h4>${esc(e.nome)}</h4>
-      <p>${esc(onde(e))}</p>
-      ${e.descricao ? `<p class="espaco-descricao u-dim">${esc(e.descricao)}</p>` : ''}
-      <p class="espaco-detalhes">${e.medidas ? `<span>${esc(e.medidas)}</span>` : ''}${fluxo}</p>
-      <p class="espaco-preco"><b>${esc(precoTexto(e))}</b></p>
-      ${loja && e.loja_slug ? `<p class="espaco-loja">por <a href="/loja/${encodeURIComponent(e.loja_slug)}">${esc(e.loja_nome)}</a></p>` : ''}
-      <div class="espaco-acoes">${linkDoMapa(e)}${acao}</div>
+  // Disponibilidade (migration 125): o selo do card e da página do espaço.
+  const DISPONIBILIDADE = {
+    disponivel: ['disp-ok', 'Disponível'],
+    parcialmente_lotado: ['disp-parcial', 'Parcialmente lotado'],
+    temporariamente_indisponivel: ['disp-temp', 'Temporariamente indisponível'],
+    indisponivel: ['disp-indisp', 'Indisponível'],
+  };
+  function seloDisponibilidade(v) {
+    const [classe, rotulo] = DISPONIBILIDADE[v] || DISPONIBILIDADE.disponivel;
+    return `<span class="selo-disp ${classe}">${esc(rotulo)}</span>`;
+  }
+
+  // Estrelas: sem avaliação aprovada, "5,0 · Novo" (nota inicial); com
+  // avaliação, a média real e quantas.
+  const notaBR = (n) => Number(n).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  function estrelas(e) {
+    const nota = notaBR(e.nota ?? 5);
+    const total = Number(e.avaliacoes_total || 0);
+    const extra = e.novo || !total ? ' · Novo' : ` (${total})`;
+    const rotulo =
+      e.novo || !total
+        ? `Nota ${nota}, espaço novo, sem avaliações ainda`
+        : `Nota ${nota} de 5, ${total} ${total === 1 ? 'avaliação' : 'avaliações'}`;
+    return `<span class="estrelas" role="img" aria-label="${esc(rotulo)}"><span aria-hidden="true">★</span> ${esc(nota)}${esc(extra)}</span>`;
+  }
+
+  const linkDoEspaco = (lojaSlug, espacoSlug) =>
+    `/loja/${encodeURIComponent(lojaSlug)}/${encodeURIComponent(espacoSlug)}`;
+
+  // Logo da loja dona, pequeno, sobre a foto (ou a inicial, se não houver).
+  function logoDaLoja(url, nome) {
+    return url
+      ? `<span class="card-loja-logo"><img src="${esc(url)}" alt="${esc(nome ? `Logo de ${nome}` : 'Logo da loja')}" loading="lazy"></span>`
+      : `<span class="card-loja-logo card-loja-inicial" aria-hidden="true">${esc((nome || '?').trim().charAt(0).toUpperCase())}</span>`;
+  }
+
+  // Card ENXUTO da vitrine (decisão do dono, 30/11/2026): foto, logo da loja,
+  // nome, estrelas e selo de disponibilidade. O card inteiro leva à página do
+  // espaço, onde moram descrição, formatos, benefícios, mapa e o contato.
+  function cartao(e) {
+    const href = linkDoEspaco(e.loja_slug, e.slug);
+    return `<article class="ponto-card espaco-card espaco-card-enxuto">
+      <a class="espaco-card-link" href="${href}" aria-label="${esc(`${e.nome}${e.loja_nome ? `, de ${e.loja_nome}` : ''}`)}">
+        <div class="ponto-card-media">${foto(e.foto_url, e.nome)}${logoDaLoja(e.loja_logo, e.loja_nome)}</div>
+        <h4>${esc(e.nome)}</h4>
+        <div class="espaco-card-linha">${estrelas(e)}${seloDisponibilidade(e.disponibilidade)}</div>
+      </a>
     </article>`;
   }
+
+  // Formato/pacote: "15 s · 6 por hora · R$ 300,00 por semana" (ou sob consulta).
+  function formatoTexto(f) {
+    const partes = [];
+    if (f.duracao_segundos) partes.push(`${f.duracao_segundos} s`);
+    if (f.frequencia_exibicoes) partes.push(`${Number(f.frequencia_exibicoes).toLocaleString('pt-BR')} por hora`);
+    return partes.join(' · ');
+  }
+  const formatoPreco = (f) =>
+    f.sob_consulta || f.preco === null || f.preco === undefined
+      ? 'Sob consulta'
+      : `${Number(f.preco).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} por ${PERIODO[f.periodo] || f.periodo}`;
 
   // Cor da marca da loja: via CSSOM (a CSP proíbe style= inline). Só #RRGGBB.
   // O texto sobre ela (botão) é branco ou quase preto, o que der mais
@@ -89,5 +132,23 @@
     return String(v || '');
   }
 
-  window.VITRINE = { TIPOS, PERIODO, precoTexto, onde, linkDoMapa, foto, cartao, aplicarCor, telefoneBR };
+  window.VITRINE = {
+    TIPOS,
+    PERIODO,
+    DISPONIBILIDADE,
+    precoTexto,
+    onde,
+    linkDoMapa,
+    foto,
+    cartao,
+    estrelas,
+    seloDisponibilidade,
+    linkDoEspaco,
+    logoDaLoja,
+    formatoTexto,
+    formatoPreco,
+    notaBR,
+    aplicarCor,
+    telefoneBR,
+  };
 })();

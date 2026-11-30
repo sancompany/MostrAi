@@ -266,7 +266,12 @@ test('catálogo: só espaço publicado de loja visível; filtros por cidade e ti
     lista.map((e) => e.slug),
     ['totem-centro'],
   );
-  assert.strictEqual(lista[0].preco, 300);
+  // O card é enxuto (migration 125): preço, endereço e coordenadas ficam na
+  // página do espaço.
+  assert.ok(!('preco' in lista[0]) && !('latitude' in lista[0]) && !('descricao' in lista[0]));
+  const detalhe = await lojas.espacoPublico(loja.slug, 'totem-centro', emMatao('2030-03-10'));
+  assert.strictEqual(detalhe.espaco.preco, 300);
+  assert.strictEqual(detalhe.espaco.latitude, -21.6);
   assert.strictEqual(lista[0].uf, 'SP');
   assert.strictEqual(lista[0].loja_slug, loja.slug);
   assert.deepStrictEqual(await lojas.vitrine({ cidade, tipo: 'outdoor' }, emMatao('2030-03-10')), []);
@@ -907,15 +912,53 @@ test('rede própria intacta: playlist idêntica e conta anunciante sem plano/cic
   const coreAntes = await retrato();
   assert.ok(JSON.stringify(antes).includes(urlDaPeca), 'a peça da conta anunciante está na playlist da tela');
 
-  // Tudo do marketplace, inclusive a própria conta anunciante virando loja.
-  const { loja, assinatura } = await lojaAtiva({ conta, inicio: hojeComercial() });
-  await lojas.registrarPagamento(assinatura.id, { pago_ate: assinatura.fim, valor: 79.9, meio: 'pix' }, ADMIN);
-  await lojas.criarEspaco(
-    loja.id,
-    { slug: 'tela-1', nome: 'Tela 1', tipo: 'tela_indoor', cidade: 'Matão', uf: 'SP', status: 'publicado' },
+  // Tudo do marketplace, inclusive a própria conta anunciante virando loja —
+  // pela candidatura e aprovação (migration 125), com formato, disponibilidade,
+  // benefícios, avaliação moderada e pedido com formato.
+  const cand = await lojas.candidatarLoja(conta.id, {
+    nome: `Telas da Conta ${sufixo()}`,
+    documento: '12345678000199',
+    telefone: '16999990000',
+    cidade: 'Matão',
+    uf: 'SP',
+  });
+  const aprovada = await lojas.aprovarCandidatura(
+    cand.id,
+    { plano_loja_id: (await novoPlano()).id, inicio: hojeComercial() },
     ADMIN,
   );
-  await lojas.registrarContato(loja.slug, { nome: 'Cliente', email: 'c@example.com', mensagem: 'oi' });
+  const loja = { id: cand.id, slug: aprovada.slug };
+  const assinatura = aprovada.assinatura;
+  await lojas.registrarPagamento(assinatura.id, { pago_ate: assinatura.fim, valor: 79.9, meio: 'pix' }, ADMIN);
+  const espaco = await lojas.criarEspaco(
+    loja.id,
+    {
+      slug: 'tela-1',
+      nome: 'Tela 1',
+      tipo: 'tela_indoor',
+      cidade: 'Matão',
+      uf: 'SP',
+      status: 'publicado',
+      disponibilidade: 'parcialmente_lotado',
+      beneficios: ['Relatório mensal'],
+    },
+    ADMIN,
+  );
+  const formato = await lojas.criarFormato(
+    loja.id,
+    espaco.id,
+    { nome: 'Pacote 15 s', duracao_segundos: 15, frequencia_exibicoes: 6, preco: 300, periodo: 'semana' },
+    ADMIN,
+  );
+  const av = await lojas.registrarAvaliacao(loja.slug, 'tela-1', { nota: 4, autor: 'Cliente' });
+  await lojas.moderarAvaliacao(av.id, 'aprovar', ADMIN);
+  await lojas.registrarContato(loja.slug, {
+    nome: 'Cliente',
+    email: 'c@example.com',
+    mensagem: 'oi',
+    espaco: 'tela-1',
+    formato: formato.id,
+  });
   await lojaAtiva({ inicio: hojeComercial() });
 
   const depois = await gerar();

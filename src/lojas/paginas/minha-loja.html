@@ -58,7 +58,7 @@
             </div>
             <a class="btn ghost mini" id="linkPublico" href="#" target="_blank" rel="noopener" hidden>Ver página pública</a>
           </div>
-          <form class="card u-m-0 u-mw-livre" id="formPerfil" novalidate>
+          <form class="card u-m-0 u-mw-livre" id="formLojaPerfil" novalidate>
             <div class="loja-logo-editor">
               <div class="loja-logo" id="logoAtual" aria-hidden="true"></div>
               <div>
@@ -92,7 +92,7 @@
               <p class="u-dim u-fs-78 u-m-0" id="avisoCadastro"></p>
             </fieldset>
             <button class="btn primary" type="submit">Salvar perfil</button>
-            <p class="form-msg" id="msgPerfil" role="status" aria-live="polite"></p>
+            <p class="form-msg" id="msgLojaPerfil" role="status" aria-live="polite"></p>
           </form>
         </section>
       </div>
@@ -118,6 +118,13 @@
           <textarea id="eDescricao" name="descricao" rows="3" maxlength="2000"></textarea>
         </div>
         <div class="field-row">
+          <div class="u-col"><label for="eDisponibilidade">Disponibilidade</label><select id="eDisponibilidade" name="disponibilidade"></select></div>
+        </div>
+        <div>
+          <label for="eBeneficios">Benefícios <span class="u-fw-400">*um por linha, até 12</span></label>
+          <textarea id="eBeneficios" name="beneficios" rows="3" placeholder="Ex.: Ponto com estacionamento&#10;Relatório mensal de exibição"></textarea>
+        </div>
+        <div class="field-row">
           <div class="u-col-2"><label for="eEndereco">Endereço</label><input id="eEndereco" name="endereco" maxlength="200"></div>
           <div class="u-col"><label for="eBairro">Bairro</label><input id="eBairro" name="bairro" maxlength="80"></div>
         </div>
@@ -134,7 +141,7 @@
           <div class="u-col"><label for="eFluxo">Fluxo estimado por mês</label><input id="eFluxo" name="fluxo_estimado_mensal" inputmode="numeric"></div>
         </div>
         <div class="field-row">
-          <div class="u-col"><label for="ePreco">Preço de referência (R$)</label><input id="ePreco" name="preco" inputmode="decimal" placeholder="Vazio = sob consulta"></div>
+          <div class="u-col"><label for="ePreco">Preço de referência (R$) <span class="u-fw-400">*os formatos detalham</span></label><input id="ePreco" name="preco" inputmode="decimal" placeholder="Vazio = sob consulta"></div>
           <div class="u-col"><label for="ePeriodo">Por</label><select id="ePeriodo" name="periodo_preco"><option value="">—</option><option value="dia">dia</option><option value="semana">semana</option><option value="mes">mês</option></select></div>
         </div>
         <p class="form-msg" data-msg role="status" aria-live="polite"></p>
@@ -144,6 +151,42 @@
         <button type="submit" class="btn primary" value="salvar">Salvar espaço</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog class="dlg-espaco" id="dlgFormatos" aria-labelledby="tituloDlgFormatos">
+    <div class="dlg-espaco-caixa">
+      <div class="dlg-espaco-topo">
+        <h3 id="tituloDlgFormatos">Formatos de exibição</h3>
+        <button type="button" class="modal-x" data-fechar aria-label="Fechar">×</button>
+      </div>
+      <div class="dlg-espaco-corpo">
+        <p class="u-dim u-m-0" id="formatosDoEspaco"></p>
+        <ul class="lista-formatos-painel" id="listaFormatos"></ul>
+        <form class="formato-form" id="formFormato" novalidate>
+          <h4 class="u-m-0" id="tituloFormFormato">Novo formato</h4>
+          <div class="field-row">
+            <div class="u-col-2"><label for="fNome">Nome</label><input id="fNome" name="nome" maxlength="80" required placeholder="Ex.: Pacote 15 s"></div>
+          </div>
+          <div class="field-row">
+            <div class="u-col"><label for="fDuracao">Duração (segundos)</label><input id="fDuracao" name="duracao_segundos" inputmode="numeric" placeholder="15"></div>
+            <div class="u-col"><label for="fFrequencia">Exibições por hora</label><input id="fFrequencia" name="frequencia_exibicoes" inputmode="numeric" placeholder="6"></div>
+          </div>
+          <div class="field-row">
+            <div class="u-col"><label for="fPreco">Preço (R$)</label><input id="fPreco" name="preco" inputmode="decimal"></div>
+            <div class="u-col"><label for="fPeriodo">Por</label><select id="fPeriodo" name="periodo"><option value="">—</option><option value="dia">dia</option><option value="semana">semana</option><option value="mes">mês</option></select></div>
+          </div>
+          <label class="linha-check" for="fSobConsulta"><input type="checkbox" id="fSobConsulta" name="sob_consulta"> Sob consulta (sem preço na vitrine)</label>
+          <div class="espaco-acoes">
+            <button type="submit" class="btn primary mini">Salvar formato</button>
+            <button type="button" class="btn ghost mini" id="btnCancelarFormato" hidden>Cancelar edição</button>
+          </div>
+          <p class="form-msg" data-msg role="status" aria-live="polite"></p>
+        </form>
+      </div>
+      <div class="dlg-espaco-rodape">
+        <button type="button" class="btn ghost" data-fechar>Fechar</button>
+      </div>
+    </div>
   </dialog>
 
   <script src="/config.js"></script>

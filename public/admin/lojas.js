@@ -1,8 +1,8 @@
 // Marketplace de Lojas — Admin → Lojas (migrations 123 e 124).
 //
-// Três abas: Lojas (lista e ficha: status, contrato, pagamentos, espaços,
-// contatos e histórico), Planos de loja e Moderação (espaços de todas as
-// lojas). Arquivo próprio, carregado ANTES de index.page.js (o mesmo arranjo
+// Abas: Lojas (lista e ficha: status, contrato, pagamentos, espaços,
+// contatos e histórico), Candidaturas (a fila do "Criar minha loja"), Planos
+// de loja, Moderação (espaços de todas as lojas) e Avaliações (migration 125). Arquivo próprio, carregado ANTES de index.page.js (o mesmo arranjo
 // de admin/trimundi.js): o módulo `lojas` de lá chama as funções daqui, e as
 // peças de lá (api, pegar, abrirModal, caixaTabela...) são resolvidas na hora
 // do uso. Toda regra é do servidor (/admin/lojas/*): esta tela só mostra e
@@ -103,7 +103,13 @@
           <td><b>${esc(l.nome)}</b><small class="cat-detalhe">/loja/${esc(l.slug)}</small></td>
           <td>${esc(l.conta_nome)}</td>
           <td>${esc([l.cidade, l.uf].filter(Boolean).join('/')) || '<span class="u-dim">—</span>'}</td>
-          <td>${selo(l.situacao)}</td>
+          <td>${selo(l.situacao)}${
+            l.candidatura_em && l.status === 'rascunho'
+              ? ' <a class="badge badge-pendente" href="#lojas/candidaturas">Candidatura</a>'
+              : l.recusada_em
+                ? ' <span class="badge badge-neutro">Recusada</span>'
+                : ''
+          }</td>
           <td>${a ? `${dia(a.inicio)} a ${dia(a.fim)}` : '<span class="u-dim">—</span>'}</td>
           <td>${a?.pago_ate ? dia(a.pago_ate) : '<span class="u-dim">—</span>'}</td>
         </tr>`;
@@ -597,6 +603,159 @@
     const caixa = el.querySelector('.tabela-caixa');
     if (caixa) turbinarTabela(caixa);
     ligarModeracao(el, null, recarregar);
+  };
+
+  // ------------------------------------------------------------------ candidaturas
+  // A fila do "Criar minha loja": confirmar o endereço, escolher o plano e
+  // aprovar (ativa + papel 'loja' + contrato, numa transação no servidor) — ou
+  // recusar com motivo.
+  window.renderLojasCandidaturas = async function renderLojasCandidaturas(el) {
+    const [cands, planos] = await Promise.all([pegar('/admin/lojas/candidaturas'), pegar('/admin/lojas/planos')]);
+    const recarregar = async () => {
+      await window.atualizarFilasLojas?.();
+      return renderLojasCandidaturas(el);
+    };
+    const ativos = planos.filter((p) => p.ativo);
+    if (!cands.length) {
+      el.innerHTML = vazio(
+        'Nenhuma candidatura na fila',
+        'Empresas pedem a loja pelo botão "Criar minha loja" da Home. Elas aparecem aqui.',
+      );
+      return;
+    }
+    el.innerHTML = `<div class="lojas-candidaturas">${cands
+      .map(
+        (c) => `<article class="card lojas-candidatura" data-cand="${c.id}">
+          <div class="lojas-candidatura-topo"><h3 class="u-m-0">${esc(c.nome)}</h3><span class="u-dim">desde ${esc(dia(c.candidatura_em))}</span></div>
+          <dl class="lojas-dados">
+            <div><dt>Conta</dt><dd>${esc(c.conta_nome)} · ${esc(c.conta_email || '')}</dd></div>
+            <div><dt>CNPJ/CPF</dt><dd>${esc(c.documento || '—')}</dd></div>
+            <div><dt>Razão social</dt><dd>${esc(c.razao_social || '—')}</dd></div>
+            <div><dt>WhatsApp</dt><dd>${esc(c.telefone || '—')}</dd></div>
+            <div><dt>E-mail</dt><dd>${esc(c.email || '—')}</dd></div>
+            <div><dt>Cidade</dt><dd>${esc([c.cidade, c.uf].filter(Boolean).join('/') || '—')}</dd></div>
+          </dl>
+          ${c.descricao ? `<p class="lojas-candidatura-desc">${esc(c.descricao)}</p>` : ''}
+          <p class="u-dim u-m-0">Endereço sugerido: /loja/${esc(c.slug)}</p>
+          <div class="espaco-acoes">
+            <button type="button" class="btn primary mini" data-aprovar="${c.id}">Aprovar…</button>
+            <button type="button" class="btn ghost mini" data-recusar="${c.id}">Recusar…</button>
+          </div>
+        </article>`,
+      )
+      .join('')}</div>`;
+    el.querySelectorAll('[data-aprovar]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const c = cands.find((x) => String(x.id) === b.dataset.aprovar);
+        if (!ativos.length) {
+          toast('Cadastre um plano de loja ativo antes (aba Planos de loja).');
+          return;
+        }
+        formularioModal({
+          titulo: `Aprovar ${c.nome}`,
+          botao: 'Aprovar e ativar',
+          campos: `
+            ${campo('aprSlug', 'Endereço da loja (/loja/…)', 'name="slug" required maxlength="40" pattern="[a-z0-9-]+"', c.slug)}
+            <div><label for="aprPlano">Plano de loja</label><select id="aprPlano" name="plano_loja_id" required>${ativos
+              .map(
+                (p) =>
+                  `<option value="${esc(p.id)}">${esc(p.nome)} · ${p.modalidade === 'anual' ? 'Anual+' : 'Mensal'} · ${esc(p.prazo_meses)} ${Number(p.prazo_meses) === 1 ? 'mês' : 'meses'} · ${fmt(p.valor_mensal)}/mês</option>`,
+              )
+              .join('')}</select></div>
+            ${campo('aprInicio', 'Início do contrato', 'name="inicio" type="date"', new Date().toISOString().slice(0, 10))}
+            <p class="u-dim u-fs-78">Aprovar ativa a loja, libera o painel da loja na conta e cria o contrato. O pagamento você registra depois, na ficha.</p>`,
+          aoEnviar: async (dados) => {
+            await enviar(`/admin/lojas/candidaturas/${c.id}/aprovar`, 'POST', dados);
+            toast('Loja aprovada e ativada.');
+            await recarregar();
+          },
+        });
+      }),
+    );
+    el.querySelectorAll('[data-recusar]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const c = cands.find((x) => String(x.id) === b.dataset.recusar);
+        formularioModal({
+          titulo: `Recusar ${c.nome}`,
+          botao: 'Recusar candidatura',
+          campos: `<div><label for="recMotivo">Motivo (a empresa vê)</label><textarea id="recMotivo" name="motivo" rows="3" maxlength="300" required></textarea></div>
+            <p class="u-dim u-fs-78">A candidatura vai para encerrada. O cadastro da empresa é anonimizado em 6 meses (LGPD).</p>`,
+          aoEnviar: async (dados) => {
+            await enviar(`/admin/lojas/candidaturas/${c.id}/recusar`, 'POST', dados);
+            toast('Candidatura recusada.');
+            await recarregar();
+          },
+        });
+      }),
+    );
+  };
+
+  // ------------------------------------------------------------------ avaliações
+  const STATUS_AV = { pendente: 'Pendente', aprovada: 'Aprovada', recusada: 'Recusada' };
+  window.renderLojasAvaliacoes = async function renderLojasAvaliacoes(el) {
+    const lista = await pegar('/admin/lojas/avaliacoes?status=');
+    const recarregar = async () => {
+      await window.atualizarFilasLojas?.();
+      return renderLojasAvaliacoes(el);
+    };
+    const linhas = lista
+      .map(
+        (a) => `<tr data-filtro="${esc(a.status)}">
+          <td>${'★'.repeat(a.nota)}<span class="u-dim">${'☆'.repeat(5 - a.nota)}</span></td>
+          <td><b>${esc(a.autor)}</b>${a.comentario ? `<small class="cat-detalhe">${esc(a.comentario)}</small>` : ''}</td>
+          <td><a href="/loja/${encodeURIComponent(a.loja_slug)}/${encodeURIComponent(a.espaco_slug)}" target="_blank" rel="noopener">${esc(a.espaco_nome)}</a><small class="cat-detalhe">${esc(a.loja_nome)}</small></td>
+          <td>${esc(dia(a.criado_em))}</td>
+          <td>${esc(STATUS_AV[a.status] || a.status)}</td>
+          <td class="u-ta-r">
+            ${a.status !== 'aprovada' ? `<button type="button" class="btn-linha" data-av="${a.id}" data-acao="aprovar">Aprovar</button>` : ''}
+            ${a.status !== 'recusada' ? `<button type="button" class="btn-linha" data-av="${a.id}" data-acao="recusar">Recusar</button>` : ''}
+          </td></tr>`,
+      )
+      .join('');
+    el.innerHTML = lista.length
+      ? caixaTabela({
+          chips: [
+            { valor: '', nome: 'Todas' },
+            { valor: 'pendente', nome: 'Pendentes' },
+            { valor: 'aprovada', nome: 'Aprovadas' },
+            { valor: 'recusada', nome: 'Recusadas' },
+          ],
+          html: `<table><thead><tr><th data-ord>Nota</th><th data-ord>Autor e comentário</th><th data-ord>Espaço</th><th data-ord>Data</th><th data-ord>Status</th><th><span class="u-sr">Ação</span></th></tr></thead><tbody>${linhas}</tbody></table>`,
+          unidade: 'avaliação|avaliações',
+          dica: 'Só a avaliação aprovada aparece na página do espaço e entra na média.',
+          ativo: 'pendente',
+        })
+      : vazio(
+          'Nenhuma avaliação ainda',
+          'As avaliações enviadas na página de cada espaço aparecem aqui para moderação.',
+        );
+    const caixa = el.querySelector('.tabela-caixa');
+    if (caixa) turbinarTabela(caixa);
+    el.querySelectorAll('[data-av]').forEach((b) =>
+      b.addEventListener('click', async () => {
+        b.disabled = true;
+        try {
+          await enviar(`/admin/lojas/avaliacoes/${b.dataset.av}/moderacao`, 'POST', { acao: b.dataset.acao });
+          toast(b.dataset.acao === 'aprovar' ? 'Avaliação aprovada.' : 'Avaliação recusada.');
+          await recarregar();
+        } catch (err) {
+          b.disabled = false;
+          toast(err.message);
+        }
+      }),
+    );
+  };
+
+  // Contadores do módulo (fila de candidaturas e de avaliações): o Admin soma
+  // estes aos do /admin/resumo (index.page.js, qtdFila).
+  window.LOJAS_FILAS = {};
+  window.atualizarFilasLojas = async function atualizarFilasLojas() {
+    try {
+      window.LOJAS_FILAS = (await pegar('/admin/lojas/filas')) || {};
+    } catch {
+      window.LOJAS_FILAS = {};
+    }
+    window.pintarContadores?.();
   };
 
   // Menu: o item "Lojas" só com o Marketplace ligado. Quem chama

@@ -420,12 +420,13 @@ das rotas em 24/09/2026 (**410**; dado e histórico ficam no banco).
 | GET | `/admin/banco-horas/aguardando-credito` | Histórico: a fila da válvula de 3 meses, que saiu em 25/09/2026 (banco de horas não expira — RN-53). Nenhum código põe linha nova lá; a rota só lista alguma linha antiga ainda não resolvida (em produção: nenhuma). |
 | POST | `/admin/banco-horas/:id/resolver` | Marca a linha como resolvida (`resolvido_em`) — registra QUE o admin decidiu (crédito manual, desconto na próxima fatura, ou nada), nunca decide o quê nem move dinheiro sozinho. 404 se a linha não existe ou já foi resolvida. |
 
-### Marketplace de Lojas (migrations 123 e 124) — desligado sem `MARKETPLACE_ATIVO=1`
+### Marketplace de Lojas (migrations 123, 124 e 125) — desligado sem `MARKETPLACE_ATIVO=1`
 
 Sem a chave, toda rota e página abaixo responde 404 (o router se retira e
-quem responde é o 404 do site). A única exceção é
-`GET /admin/marketplace/estado` → `{ativo}`, que diz ao Admin se mostra o
-item "Lojas" no menu. Nenhuma rota lê ou escreve tabela da rede própria
+quem responde é o 404 do site). As exceções são
+`GET /admin/marketplace/estado` e `GET /marketplace/api/estado` → `{ativo}`:
+dizem ao Admin e ao site público (menu "Marketplace", botão "Criar minha
+loja" da Home) se mostram o Marketplace. Nenhuma rota lê ou escreve tabela da rede própria
 (`planos`, `assinaturas`, `pontos`, `dispositivos`, playlist). Sem venda ao
 comprador: a vitrine capta contato. Regras e estado em
 `docs/marketplace/README.md`.
@@ -444,6 +445,12 @@ JSON é ignorada.
 | POST | `/admin/lojas/planos` | Cria `{id, nome, modalidade: mensal\|anual, prazo_meses, valor_mensal, taxa_percentual?, dias_tolerancia?}`. Anual exige 12+ meses. 409 se o id existe. |
 | PATCH | `/admin/lojas/planos/:id` | Altera o plano; contrato já assinado não muda (a assinatura copiou os valores). |
 | GET | `/admin/lojas/contas?busca=` | Contas que podem virar loja (por nome, e-mail ou id; 2+ caracteres): sem loja, não excluídas, fora da conta própria. Até 20. |
+| GET | `/admin/lojas/filas` | Contadores do menu: `{lojas_candidaturas, lojas_avaliacoes}` (o módulo Lojas busca os próprios; o `/admin/resumo` da Core não muda). |
+| GET | `/admin/lojas/candidaturas` | Candidaturas pendentes (lojas em `rascunho` vindas do "Criar minha loja"), com a conta. |
+| POST | `/admin/lojas/candidaturas/:id/aprovar` | `{slug?, plano_loja_id, inicio?}` — numa transação: confirma (ou troca) o endereço, ativa a loja, dá o papel `loja` à conta e cria o contrato. Qualquer falha desfaz tudo. 409: não é candidatura pendente ou endereço já usado; 404: plano inexistente. |
+| POST | `/admin/lojas/candidaturas/:id/recusar` | `{motivo}` (3–300) — a loja vai a `encerrada` com `recusada_em`; a conta vê o motivo. O cadastro é anonimizado em 6 meses. |
+| GET | `/admin/lojas/avaliacoes?status=` | Avaliações dos espaços (`pendente` por padrão; vazio = todas), com espaço e loja. Até 300. |
+| POST | `/admin/lojas/avaliacoes/:id/moderacao` | `{acao: aprovar\|recusar}` — também volta atrás numa já moderada. Recalcula a média do espaço na mesma transação. |
 | GET | `/admin/lojas/espacos` | Fila de moderação: espaços de todas as lojas (publicados primeiro), com a loja, `loja_na_vitrine` e o bloqueio. Até 500. |
 | GET | `/admin/lojas` | Lojas com a assinatura ativa e a `situacao` calculada. |
 | POST | `/admin/lojas` | Cria `{conta_id, slug, nome, razao_social?, documento?, email?, telefone?, cidade?, uf?, descricao?, cor_primaria?}` em `rascunho` e põe o papel `loja` na conta. 409: endereço já usado ou conta já tem loja. |
@@ -457,17 +464,27 @@ JSON é ignorada.
 | GET | `/admin/lojas/:id/contatos` | Contatos recebidos pela vitrine. |
 | POST | `/admin/lojas/:id/espacos/:espaco/moderacao` | `{acao: bloquear, motivo}` (3–300 caracteres) tira o espaço da vitrine (`pausado`; arquivado fica arquivado) e trava a republicação pela dona. `{acao: liberar}` só destrava — o espaço segue pausado até a dona publicar. 404: espaço de outra loja, ou liberar sem bloqueio. Evento `espaco_bloqueado`/`espaco_liberado` no histórico. |
 
-**Dona da loja** (sessão da conta; só a própria loja — nenhum id vem da requisição): 401 sem sessão, 404 se a conta não tem loja.
+**Candidatura** (sessão da conta, sem o papel `loja`): 401 sem sessão.
+
+| Método | Rota | O que faz |
+|---|---|---|
+| GET | `/conta/loja/candidatura` | `{candidatura: null \| {id, slug, nome, status, motivo_status, candidatura_em, recusada_em, aprovada}}`. |
+| POST | `/conta/loja/candidatura` | `{nome, documento, telefone, cidade, uf, razao_social?, email?, descricao?}` → 201. Cria a loja em `rascunho` com o endereço sugerido do nome (sufixo `-2`, `-3`… se já usado), **sem** o papel `loja`. 409 se a conta já tem loja ou candidatura; 403 para conta suspensa ou a conta própria. Limitador por IP. |
+
+**Dona da loja** (sessão da conta com o papel `loja`; só a própria loja — nenhum id vem da requisição): 401 sem sessão, 403 `{candidatura}` se a conta só tem candidatura (ainda não aprovada ou recusada), 404 se a conta não tem loja.
 
 | Método | Rota | O que faz |
 |---|---|---|
 | GET | `/conta/loja` | A ficha da própria loja, com a `situacao`. |
 | PATCH | `/conta/loja` | Edita o perfil (nome, descrição, cor, e-mail, telefone, cidade/UF). Razão social e documento só enquanto a loja está em `rascunho`; depois, só o Admin. O endereço (`slug`) não muda. |
 | POST | `/conta/loja/logo` | Upload da logo (multipart). |
-| POST | `/conta/loja/espacos` | Cria espaço `{slug, nome, tipo, cidade, uf, endereco?, bairro?, latitude?+longitude?, medidas?, fluxo_estimado_mensal?, preco?+periodo_preco?, status?}`. Preço e período vão juntos (ou "sob consulta"). |
+| POST | `/conta/loja/espacos` | Cria espaço `{slug, nome, tipo, cidade, uf, endereco?, bairro?, latitude?+longitude?, medidas?, fluxo_estimado_mensal?, preco?+periodo_preco?, disponibilidade?, beneficios?, status?}`. Preço e período vão juntos (ou "sob consulta"). `disponibilidade`: `disponivel` (padrão), `parcialmente_lotado`, `temporariamente_indisponivel`, `indisponivel` — o selo da vitrine, independente da publicação. `beneficios`: lista (ou texto, um por linha) de até 12 itens de 2 a 120 caracteres. |
 | PATCH | `/conta/loja/espacos/:espaco` | Altera o espaço (inclusive `status`). Espaço bloqueado pelo Admin → `status: publicado` dá 409 (o banco também recusa: CHECK `lojas_espacos_bloqueado_fora_da_vitrine`); os outros campos ela edita. |
 | POST | `/conta/loja/espacos/:espaco/foto` | Upload da foto do espaço (multipart). 404 para espaço de outra loja — nada é gravado. |
-| GET | `/conta/loja/contatos` | Contatos recebidos (com `lido_em` e `respondido_em`). |
+| POST | `/conta/loja/espacos/:espaco/formatos` | Formato/pacote de exibição `{nome, duracao_segundos?, frequencia_exibicoes?, preco?+periodo?, sob_consulta?}` → 201. `frequencia_exibicoes` é por hora. Sob consulta descarta preço e período. Até 20 por espaço (409). |
+| PATCH | `/conta/loja/formatos/:formato` | Edição parcial (o formato inteiro é conferido de novo). 404 para formato de outra loja. |
+| DELETE | `/conta/loja/formatos/:formato` | Remove. O pedido que já o citou guarda o nome (`formato_nome`). |
+| GET | `/conta/loja/contatos` | Contatos recebidos (com `lido_em`, `respondido_em` e `formato_nome`). |
 | POST | `/conta/loja/contatos/:contato/lido` | Marca como lido. |
 | POST | `/conta/loja/contatos/:contato/respondido` | Marca como respondido (e lido). |
 
@@ -475,15 +492,20 @@ JSON é ignorada.
 
 | Método | Rota | O que faz |
 |---|---|---|
-| GET | `/marketplace/api/espacos?cidade=&tipo=` | Espaços publicados das lojas visíveis (até 500). Sem documento, razão social, conta ou contrato. 400 com tipo inválido. |
-| GET | `/marketplace/api/lojas/:slug` | A loja e os espaços publicados dela. 404 fora da vitrine. |
-| POST | `/marketplace/api/lojas/:slug/contato` | `{nome, email, mensagem, telefone?, periodo_desejado?, espaco?}` → 201. Limitador por IP (`limiteTentativas`). 404 se a loja ou o espaço não estão na vitrine. Guardado 12 meses (expurgo de hora em hora). |
+| GET | `/marketplace/api/estado` | `{ativo}` — responde mesmo com a chave desligada. |
+| GET | `/marketplace/api/espacos?cidade=&tipo=` | Cards enxutos dos espaços publicados das lojas visíveis (até 500): `slug, nome, tipo, cidade, uf, foto_url, disponibilidade, nota, avaliacoes_total, novo, loja_slug, loja_nome, loja_logo`. Sem avaliação aprovada: `nota: 5`, `novo: true` ("5,0 · Novo"). 400 com tipo inválido. |
+| GET | `/marketplace/api/lojas/:slug` | A loja e os cards dos espaços publicados dela. 404 fora da vitrine. |
+| GET | `/marketplace/api/lojas/:slug/espacos/:espaco` | `{loja, espaco, avaliacoes}`: o espaço inteiro (descrição, endereço, coordenadas, medidas, preço de referência, benefícios, disponibilidade, nota) com os formatos, e as 30 avaliações APROVADAS mais recentes (`nota, comentario, autor, criado_em`). 404 fora da vitrine. |
+| POST | `/marketplace/api/lojas/:slug/espacos/:espaco/avaliacoes` | `{nota 1–5, autor (2–80), comentario?}` → 201 `{status: 'pendente'}`. Só aparece e conta na média depois de aprovada pelo Admin. Limitador por IP. |
+| POST | `/marketplace/api/lojas/:slug/contato` | `{nome, email, mensagem, telefone?, periodo_desejado?, espaco?, formato?}` → 201. `formato` (id) exige `espaco` e precisa ser dele (404). Limitador por IP (`limiteTentativas`). 404 se a loja ou o espaço não estão na vitrine. Guardado 12 meses (expurgo de hora em hora). |
 
 **Páginas** (HTML sem build, `Cache-Control: no-store`, sem script/estilo inline):
 
 | Rota | O que é |
 |---|---|
 | `/marketplace` | Vitrine geral, filtros de cidade e tipo (`?cidade=&tipo=`). Layout `publico`. |
-| `/loja/:slug` | Página da loja: cor e logo dela, espaços, formulário de contato. Título e descrição já no HTML (escapados). 404 do site quando a loja não está na vitrine. |
-| `/anunciante/minha-loja` | Painel da dona (layout `conta`; aba "Minha loja" aparece para quem tem o papel `loja`): contrato e avisos, espaços, pedidos de orçamento, perfil. |
-| `/admin/#lojas/lojas`, `#lojas/planos`, `#lojas/moderacao` | Admin → Lojas (o item só aparece com a chave ligada). |
+| `/loja/:slug` | Página da loja: cor e logo dela, cards dos espaços, formulário de contato geral. Título e descrição já no HTML (escapados). 404 do site quando a loja não está na vitrine. |
+| `/loja/:slug/:espaco` | Página do espaço: foto, logo da loja, estrelas, selo, descrição, formatos ("Quero este"), benefícios, mapa (link), avaliações aprovadas e o formulário de avaliação; pedido de orçamento já ligado ao espaço e ao formato. Título, descrição, `og:image` (foto do Storage) e `canonical` no HTML. 404 do site fora da vitrine. |
+| `/anunciante/criar-loja` | "Criar minha loja": sem sessão, leva a criar conta ou entrar; com sessão, o formulário da candidatura ou o andamento dela (em análise, aprovada, recusada com motivo). Layout `publico`. |
+| `/anunciante/minha-loja` | Painel da dona (layout `conta`; aba "Minha loja" aparece para quem tem o papel `loja`): contrato e avisos, espaços (disponibilidade no card, benefícios, formatos), pedidos de orçamento, perfil. |
+| `/admin/#lojas/lojas`, `#lojas/candidaturas`, `#lojas/planos`, `#lojas/moderacao`, `#lojas/avaliacoes` | Admin → Lojas (o item só aparece com a chave ligada; Candidaturas e Avaliações com contador). |

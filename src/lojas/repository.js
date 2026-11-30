@@ -20,7 +20,10 @@ class ErroLoja extends Error {
   }
 }
 
-async function emTransacao(fn) {
+// `db`: quem já está dentro de uma transação (a aprovação da candidatura
+// junta ativar, papel e contrato) passa o cliente dela, e o passo roda nela.
+async function emTransacao(fn, db = null) {
+  if (db) return fn(db);
   const cliente = await pool.connect();
   try {
     await cliente.query('BEGIN');
@@ -40,6 +43,8 @@ const SLUG = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 const SLUG_ESPACO = /^[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?$/;
 const DIA = /^\d{4}-\d{2}-\d{2}$/;
 const TIPOS_ESPACO = ['tela_indoor', 'painel_led', 'totem', 'outdoor', 'empena', 'outro'];
+// O selo da vitrine (migration 125), independente da publicação (`status`).
+const DISPONIBILIDADES = ['disponivel', 'parcialmente_lotado', 'temporariamente_indisponivel', 'indisponivel'];
 const PERIODOS = ['dia', 'semana', 'mes'];
 
 function texto(valor, campo, { min = 0, max = 200, obrigatorio = false } = {}) {
@@ -329,7 +334,7 @@ const TRANSICOES = {
   encerrada: [],
 };
 
-async function mudarStatus(id, status, motivo, autor) {
+async function mudarStatus(id, status, motivo, autor, db = null) {
   if (!TRANSICOES[status]) throw new ErroLoja('status inválido');
   const m = texto(motivo, 'motivo', { max: 300 });
   if (['suspensa', 'encerrada'].includes(status) && !m) throw new ErroLoja('informe o motivo');
@@ -345,7 +350,7 @@ async function mudarStatus(id, status, motivo, autor) {
     );
     await registrarEvento(db, id, 'status', { de: atual[0].status, para: status, motivo: m }, autor);
     return rows[0];
-  });
+  }, db);
 }
 
 async function assinaturaAtiva(lojaId, db = pool) {
@@ -375,11 +380,12 @@ async function ficha(lojaId, agora = new Date()) {
       [loja.id],
     ),
   ]);
+  const formatos = await formatosDosEspacos(espacos.rows.map((e) => e.id));
   return {
     ...loja,
     situacao: situacao(loja, assinatura, conta, agora),
     assinatura,
-    espacos: espacos.rows,
+    espacos: espacos.rows.map((e) => ({ ...e, formatos: formatos.get(e.id) || [] })),
     contatos: contatos.rows[0],
   };
 }
@@ -441,7 +447,7 @@ async function listarLojas(agora = new Date()) {
 // ------------------------------------------------------------------ assinatura
 // Nova assinatura: uma ativa por loja. A que já existe só sai do lugar se já
 // venceu (renovação) — antes disso, o Admin cancela primeiro, com motivo.
-async function criarAssinatura(lojaId, { plano_loja_id: planoId, inicio }, autor, agora = new Date()) {
+async function criarAssinatura(lojaId, { plano_loja_id: planoId, inicio }, autor, agora = new Date(), db = null) {
   const ini = dia(inicio ?? hojeComercial(agora), 'início');
   return emTransacao(async (db) => {
     const { rows: loja } = await db.query('SELECT id, status FROM lojas WHERE id = $1 FOR UPDATE', [lojaId]);
@@ -483,7 +489,7 @@ async function criarAssinatura(lojaId, { plano_loja_id: planoId, inicio }, autor
       autor,
     );
     return rows[0];
-  });
+  }, db);
 }
 
 // Pagamento registrado pelo Admin: estende `pago_ate` (nunca para trás e
@@ -566,6 +572,12 @@ function lerEspaco(d, parcial = false) {
     return v;
   });
   campo('ordem', (v) => inteiro(v, 'ordem', { min: 0, max: 10000, padrao: 0 }));
+  campo('disponibilidade', (v) => {
+    const x = v ?? 'disponivel';
+    if (!DISPONIBILIDADES.includes(x)) throw new ErroLoja(`disponibilidade: ${DISPONIBILIDADES.join(', ')}`);
+    return x;
+  });
+  campo('beneficios', lerBeneficios);
   if (d.latitude !== undefined || d.longitude !== undefined) {
     if (((e.latitude ?? null) === null) !== ((e.longitude ?? null) === null)) {
       throw new ErroLoja('informe latitude e longitude juntas');
@@ -577,6 +589,22 @@ function lerEspaco(d, parcial = false) {
     }
   }
   return e;
+}
+
+// Benefícios: lista (ou texto, um por linha) de até 12 itens de 2 a 120
+// caracteres, sem repetir.
+function lerBeneficios(v) {
+  if (v === undefined || v === null || v === '') return [];
+  const brutos = Array.isArray(v) ? v : String(v).split(/\r?\n/);
+  const itens = [];
+  for (const b of brutos) {
+    const t = String(b ?? '').trim();
+    if (!t) continue;
+    if (t.length < 2 || t.length > 120) throw new ErroLoja('cada benefício: entre 2 e 120 caracteres');
+    if (!itens.some((i) => i.toLowerCase() === t.toLowerCase())) itens.push(t);
+  }
+  if (itens.length > 12) throw new ErroLoja('até 12 benefícios por espaço');
+  return itens;
 }
 
 const STATUS_ESPACO = ['rascunho', 'publicado', 'pausado', 'arquivado'];
@@ -725,26 +753,171 @@ async function gravarImagem(alvo, ids, buffer) {
   return { url: final };
 }
 
+// ------------------------------------------------------------------ formatos
+// Pacotes/formatos de exibição de um espaço (migration 125): nome, duração
+// (s), frequência (exibições por hora) e preço por período — ou "sob
+// consulta". Até 20 por espaço. A dona só alcança os da própria loja.
+const LIMITE_FORMATOS = 20;
+
+function lerFormato(d) {
+  const f = {
+    nome: texto(d.nome, 'nome do formato', { min: 2, max: 80, obrigatorio: true }),
+    duracao_segundos: inteiro(d.duracao_segundos, 'duração (segundos)', { min: 1, max: 3600 }),
+    frequencia_exibicoes: inteiro(d.frequencia_exibicoes, 'exibições por hora', { min: 1, max: 10000 }),
+    ordem: inteiro(d.ordem, 'ordem', { min: 0, max: 10000, padrao: 0 }),
+    sob_consulta: d.sob_consulta === true || d.sob_consulta === 'true' || d.sob_consulta === 'on',
+  };
+  if (f.sob_consulta) {
+    f.preco = null;
+    f.periodo = null;
+  } else {
+    f.preco = decimal(d.preco, 'preço', { min: 0, max: 1e7 });
+    f.periodo = d.periodo === undefined || d.periodo === null || d.periodo === '' ? null : d.periodo;
+    if (f.periodo !== null && !PERIODOS.includes(f.periodo)) throw new ErroLoja('período: dia, semana ou mes');
+    if (f.preco === null || f.periodo === null) {
+      throw new ErroLoja('informe preço e período do formato, ou marque "sob consulta"');
+    }
+  }
+  return f;
+}
+
+const COLUNAS_FORMATO = [
+  'nome',
+  'duracao_segundos',
+  'frequencia_exibicoes',
+  'periodo',
+  'preco',
+  'sob_consulta',
+  'ordem',
+];
+
+const formatoPublico = (f) => ({
+  id: f.id,
+  nome: f.nome,
+  duracao_segundos: f.duracao_segundos,
+  frequencia_exibicoes: f.frequencia_exibicoes,
+  periodo: f.periodo,
+  preco: f.preco === null ? null : Number(f.preco),
+  sob_consulta: f.sob_consulta,
+  ordem: f.ordem,
+});
+
+async function formatosDosEspacos(ids, db = pool) {
+  const mapa = new Map();
+  if (!ids.length) return mapa;
+  const { rows } = await db.query(
+    'SELECT * FROM lojas_espacos_formatos WHERE espaco_id = ANY($1::int[]) ORDER BY espaco_id, ordem, id',
+    [ids],
+  );
+  for (const f of rows) {
+    if (!mapa.has(f.espaco_id)) mapa.set(f.espaco_id, []);
+    mapa.get(f.espaco_id).push(formatoPublico(f));
+  }
+  return mapa;
+}
+
+async function criarFormato(lojaId, espacoId, dados, autor) {
+  const f = lerFormato(dados);
+  return emTransacao(async (db) => {
+    const { rows: e } = await db.query('SELECT id FROM lojas_espacos WHERE id = $1 AND loja_id = $2 FOR UPDATE', [
+      espacoId,
+      lojaId,
+    ]);
+    if (!e[0]) throw new ErroLoja('espaço não encontrado', 404);
+    const { rows: n } = await db.query(
+      'SELECT count(*)::int AS total FROM lojas_espacos_formatos WHERE espaco_id = $1',
+      [espacoId],
+    );
+    if (n[0].total >= LIMITE_FORMATOS) throw new ErroLoja(`até ${LIMITE_FORMATOS} formatos por espaço`, 409);
+    const { rows } = await db.query(
+      `INSERT INTO lojas_espacos_formatos (espaco_id, ${COLUNAS_FORMATO.join(', ')})
+       VALUES ($1, ${COLUNAS_FORMATO.map((_, i) => `$${i + 2}`).join(', ')}) RETURNING *`,
+      [espacoId, ...COLUNAS_FORMATO.map((c) => f[c])],
+    );
+    await registrarEvento(db, lojaId, 'formato_criado', { espaco_id: espacoId, formato_id: rows[0].id }, autor);
+    return formatoPublico(rows[0]);
+  });
+}
+
+// Edição: o que não vier fica como está (o formato inteiro é conferido de novo).
+async function atualizarFormato(lojaId, formatoId, dados, autor) {
+  return emTransacao(async (db) => {
+    const { rows: atual } = await db.query(
+      `SELECT f.* FROM lojas_espacos_formatos f JOIN lojas_espacos e ON e.id = f.espaco_id
+        WHERE f.id = $1 AND e.loja_id = $2 FOR UPDATE OF f`,
+      [formatoId, lojaId],
+    );
+    if (!atual[0]) throw new ErroLoja('formato não encontrado', 404);
+    const f = lerFormato({ ...atual[0], ...dados });
+    const { rows } = await db.query(
+      `UPDATE lojas_espacos_formatos SET ${COLUNAS_FORMATO.map((c, i) => `${c} = $${i + 2}`).join(', ')}, atualizado_em = now()
+        WHERE id = $1 RETURNING *`,
+      [formatoId, ...COLUNAS_FORMATO.map((c) => f[c])],
+    );
+    await registrarEvento(db, lojaId, 'formato_editado', { formato_id: formatoId }, autor);
+    return formatoPublico(rows[0]);
+  });
+}
+
+// Formato é oferta, não histórico: sai de verdade. O pedido que já o citou
+// guarda o nome (lojas_contatos.formato_nome) e perde só o vínculo.
+async function removerFormato(lojaId, formatoId, autor) {
+  return emTransacao(async (db) => {
+    const { rows } = await db.query(
+      `DELETE FROM lojas_espacos_formatos f USING lojas_espacos e
+        WHERE f.id = $1 AND e.id = f.espaco_id AND e.loja_id = $2 RETURNING f.id, f.espaco_id`,
+      [formatoId, lojaId],
+    );
+    if (!rows[0]) throw new ErroLoja('formato não encontrado', 404);
+    await registrarEvento(
+      db,
+      lojaId,
+      'formato_removido',
+      { formato_id: formatoId, espaco_id: rows[0].espaco_id },
+      autor,
+    );
+    return { ok: true };
+  });
+}
+
 // ------------------------------------------------------------------ vitrine
 // O que a vitrine mostra de uma loja e de um espaço: nada de documento,
 // razão social, conta, assinatura ou valores do contrato.
 const LOJA_PUBLICA = `l.slug, l.nome, l.cidade, l.uf, l.descricao, l.logo_url, l.cor_primaria, l.telefone, l.email`;
 const ESPACO_PUBLICO = `e.slug, e.nome, e.tipo, e.descricao, e.endereco, e.bairro, e.cidade, e.uf, e.latitude, e.longitude,
-  e.medidas, e.fluxo_estimado_mensal, e.preco, e.periodo_preco, e.foto_url`;
+  e.medidas, e.fluxo_estimado_mensal, e.preco, e.periodo_preco, e.foto_url, e.disponibilidade, e.beneficios,
+  e.nota_media, e.avaliacoes_total`;
+// O card da vitrine é enxuto (foto, logo da loja, nome, estrelas, selo): o
+// resto mora na página do espaço. Cidade, UF e tipo vêm para os filtros.
+const ESPACO_CARTAO = `e.slug, e.nome, e.tipo, e.cidade, e.uf, e.foto_url, e.disponibilidade, e.nota_media, e.avaliacoes_total`;
 
-const publicoDoEspaco = (r) => ({
-  ...r,
-  latitude: r.latitude === null ? null : Number(r.latitude),
-  longitude: r.longitude === null ? null : Number(r.longitude),
-  preco: r.preco === null ? null : Number(r.preco),
-});
+// Nota da vitrine: sem avaliação aprovada, a nota inicial é 5,0 e o espaço é
+// "Novo" (decisão do dono de 30/11/2026); com avaliação, a média real.
+const NOTA_INICIAL = 5;
+function comNota(r) {
+  const { nota_media: media, avaliacoes_total: total, ...resto } = r;
+  return {
+    ...resto,
+    nota: media === null || media === undefined ? NOTA_INICIAL : Number(media),
+    avaliacoes_total: Number(total || 0),
+    novo: !Number(total || 0),
+  };
+}
+
+const publicoDoEspaco = (r) =>
+  comNota({
+    ...r,
+    latitude: r.latitude === null ? null : Number(r.latitude),
+    longitude: r.longitude === null ? null : Number(r.longitude),
+    preco: r.preco === null ? null : Number(r.preco),
+  });
 
 async function vitrine({ cidade = null, tipo = null } = {}, agora = new Date()) {
   const hoje = hojeComercial(agora);
   const c = texto(cidade, 'cidade', { max: 80 });
   if (tipo && !TIPOS_ESPACO.includes(tipo)) throw new ErroLoja('tipo inválido');
   const { rows } = await pool.query(
-    `SELECT ${ESPACO_PUBLICO}, l.slug AS loja_slug, l.nome AS loja_nome
+    `SELECT ${ESPACO_CARTAO}, l.slug AS loja_slug, l.nome AS loja_nome, l.logo_url AS loja_logo
        FROM lojas_espacos e JOIN lojas l ON l.id = e.loja_id
       WHERE e.status = 'publicado' AND e.bloqueado_admin_em IS NULL AND ${visivelSql('l', '$1')}
         AND ($2::text IS NULL OR lower(e.cidade) = lower($2))
@@ -753,34 +926,67 @@ async function vitrine({ cidade = null, tipo = null } = {}, agora = new Date()) 
       LIMIT 500`,
     [hoje, c, tipo || null],
   );
-  return rows.map(publicoDoEspaco);
+  return rows.map(comNota);
 }
 
-async function lojaPublica(slugLoja, agora = new Date()) {
-  const { rows } = await pool.query(
+async function lojaVisivel(slugLoja, agora, db = pool) {
+  const { rows } = await db.query(
     `SELECT l.id, ${LOJA_PUBLICA} FROM lojas l WHERE l.slug = $1 AND ${visivelSql('l', '$2')}`,
     [String(slugLoja ?? '').toLowerCase(), hojeComercial(agora)],
   );
-  const loja = rows[0];
+  return rows[0] || null;
+}
+
+// A página da loja lista os espaços como cards (o detalhe é a página de cada um).
+async function lojaPublica(slugLoja, agora = new Date()) {
+  const loja = await lojaVisivel(slugLoja, agora);
   if (!loja) return null;
   const { rows: espacos } = await pool.query(
-    `SELECT ${ESPACO_PUBLICO} FROM lojas_espacos e
+    `SELECT ${ESPACO_CARTAO} FROM lojas_espacos e
       WHERE e.loja_id = $1 AND e.status = 'publicado' AND e.bloqueado_admin_em IS NULL ORDER BY e.ordem, e.id`,
     [loja.id],
   );
   const { id: _id, ...publica } = loja;
-  return { ...publica, espacos: espacos.map(publicoDoEspaco) };
+  return { ...publica, espacos: espacos.map((e) => comNota({ ...e, loja_slug: loja.slug, loja_logo: loja.logo_url })) };
 }
 
-// Contato pela vitrine: só para loja visível e espaço publicado dela.
-async function registrarContato(slugLoja, dados, agora = new Date()) {
-  const { rows } = await pool.query(`SELECT l.id FROM lojas l WHERE l.slug = $1 AND ${visivelSql('l', '$2')}`, [
-    String(slugLoja ?? '').toLowerCase(),
-    hojeComercial(agora),
+// Página do espaço (/loja/<slug>/<espaco>): o espaço inteiro, os formatos e
+// as avaliações APROVADAS (as 30 mais recentes). Só loja na vitrine e espaço
+// publicado e sem bloqueio.
+async function espacoPublico(slugLoja, slugEspaco, agora = new Date()) {
+  const loja = await lojaVisivel(slugLoja, agora);
+  if (!loja) return null;
+  const { rows } = await pool.query(
+    `SELECT e.id, ${ESPACO_PUBLICO} FROM lojas_espacos e
+      WHERE e.loja_id = $1 AND e.slug = $2 AND e.status = 'publicado' AND e.bloqueado_admin_em IS NULL`,
+    [loja.id, String(slugEspaco ?? '').toLowerCase()],
+  );
+  if (!rows[0]) return null;
+  const { id: espacoId, ...espaco } = rows[0];
+  const [formatos, avaliacoes] = await Promise.all([
+    formatosDosEspacos([espacoId]),
+    pool.query(
+      `SELECT nota, comentario, autor, criado_em FROM lojas_espacos_avaliacoes
+        WHERE espaco_id = $1 AND status = 'aprovada' ORDER BY criado_em DESC, id DESC LIMIT 30`,
+      [espacoId],
+    ),
   ]);
-  if (!rows[0]) throw new ErroLoja('loja não encontrada', 404);
-  const lojaId = rows[0].id;
+  const { id: _id, ...publica } = loja;
+  return {
+    loja: publica,
+    espaco: { ...publicoDoEspaco(espaco), formatos: formatos.get(espacoId) || [] },
+    avaliacoes: avaliacoes.rows,
+  };
+}
+
+// Contato pela vitrine: só para loja visível e espaço publicado dela. O
+// formato (opcional) precisa ser do espaço escolhido.
+async function registrarContato(slugLoja, dados, agora = new Date()) {
+  const loja = await lojaVisivel(slugLoja, agora);
+  if (!loja) throw new ErroLoja('loja não encontrada', 404);
+  const lojaId = loja.id;
   let espacoId = null;
+  let formato = null;
   if (dados.espaco) {
     const { rows: e } = await pool.query(
       "SELECT id FROM lojas_espacos WHERE loja_id = $1 AND slug = $2 AND status = 'publicado' AND bloqueado_admin_em IS NULL",
@@ -789,9 +995,19 @@ async function registrarContato(slugLoja, dados, agora = new Date()) {
     if (!e[0]) throw new ErroLoja('espaço não encontrado', 404);
     espacoId = e[0].id;
   }
+  if (dados.formato !== undefined && dados.formato !== null && dados.formato !== '') {
+    if (!espacoId) throw new ErroLoja('escolha o espaço do formato');
+    const formatoId = inteiro(dados.formato, 'formato', { min: 1, max: 2147483647 });
+    const { rows: f } = await pool.query(
+      'SELECT id, nome FROM lojas_espacos_formatos WHERE id = $1 AND espaco_id = $2',
+      [formatoId, espacoId],
+    );
+    if (!f[0]) throw new ErroLoja('formato não encontrado', 404);
+    formato = f[0];
+  }
   const { rows: c } = await pool.query(
-    `INSERT INTO lojas_contatos (loja_id, espaco_id, nome, email, telefone, mensagem, periodo_desejado)
-     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, criado_em`,
+    `INSERT INTO lojas_contatos (loja_id, espaco_id, nome, email, telefone, mensagem, periodo_desejado, formato_id, formato_nome)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id, criado_em`,
     [
       lojaId,
       espacoId,
@@ -800,15 +1016,236 @@ async function registrarContato(slugLoja, dados, agora = new Date()) {
       telefone(dados.telefone),
       texto(dados.mensagem, 'mensagem', { min: 1, max: 2000, obrigatorio: true }),
       texto(dados.periodo_desejado, 'período desejado', { max: 120 }),
+      formato?.id ?? null,
+      formato?.nome ?? null,
     ],
   );
   return c[0];
 }
 
+// ------------------------------------------------------------------ avaliações
+// Qualquer visitante avalia um espaço publicado (o limitador por IP fica na
+// rota). Entra como `pendente`: só a aprovação do Admin a põe na página e na
+// média do espaço (cache `nota_media`/`avaliacoes_total`, recalculado na mesma
+// transação da moderação).
+async function registrarAvaliacao(slugLoja, slugEspaco, dados, agora = new Date()) {
+  const nota = inteiro(dados.nota, 'nota', { min: 1, max: 5 });
+  if (nota === null) throw new ErroLoja('dê uma nota de 1 a 5');
+  const autorNome = texto(dados.autor, 'nome', { min: 2, max: 80, obrigatorio: true });
+  const comentario = texto(dados.comentario, 'comentário', { max: 1000 });
+  const loja = await lojaVisivel(slugLoja, agora);
+  if (!loja) throw new ErroLoja('loja não encontrada', 404);
+  const { rows: e } = await pool.query(
+    "SELECT id FROM lojas_espacos WHERE loja_id = $1 AND slug = $2 AND status = 'publicado' AND bloqueado_admin_em IS NULL",
+    [loja.id, String(slugEspaco ?? '').toLowerCase()],
+  );
+  if (!e[0]) throw new ErroLoja('espaço não encontrado', 404);
+  const { rows } = await pool.query(
+    `INSERT INTO lojas_espacos_avaliacoes (espaco_id, nota, comentario, autor) VALUES ($1, $2, $3, $4)
+     RETURNING id, status, criado_em`,
+    [e[0].id, nota, comentario, autorNome],
+  );
+  return rows[0];
+}
+
+async function recalcularNota(db, espacoId) {
+  await db.query(
+    `UPDATE lojas_espacos SET
+       nota_media = (SELECT round(avg(nota)::numeric, 1) FROM lojas_espacos_avaliacoes WHERE espaco_id = $1 AND status = 'aprovada'),
+       avaliacoes_total = (SELECT count(*) FROM lojas_espacos_avaliacoes WHERE espaco_id = $1 AND status = 'aprovada')
+     WHERE id = $1`,
+    [espacoId],
+  );
+}
+
+const STATUS_AVALIACAO = ['pendente', 'aprovada', 'recusada'];
+
+async function avaliacoesParaModeracao({ status = 'pendente' } = {}) {
+  if (status && !STATUS_AVALIACAO.includes(status)) throw new ErroLoja('status: pendente, aprovada ou recusada');
+  const { rows } = await pool.query(
+    `SELECT a.id, a.nota, a.comentario, a.autor, a.status, a.moderada_em, a.moderada_por, a.criado_em,
+            e.id AS espaco_id, e.slug AS espaco_slug, e.nome AS espaco_nome, l.id AS loja_id, l.slug AS loja_slug, l.nome AS loja_nome
+       FROM lojas_espacos_avaliacoes a JOIN lojas_espacos e ON e.id = a.espaco_id JOIN lojas l ON l.id = e.loja_id
+      WHERE ($1::text IS NULL OR a.status = $1)
+      ORDER BY a.criado_em DESC, a.id DESC LIMIT 300`,
+    [status || null],
+  );
+  return rows;
+}
+
+// Aprovar ou recusar (inclusive voltar atrás numa já moderada). A média do
+// espaço muda junto, na mesma transação.
+async function moderarAvaliacao(avaliacaoId, acao, autor) {
+  const novo = { aprovar: 'aprovada', recusar: 'recusada' }[acao];
+  if (!novo) throw new ErroLoja('ação: aprovar ou recusar');
+  return emTransacao(async (db) => {
+    const { rows } = await db.query(
+      `UPDATE lojas_espacos_avaliacoes SET status = $2, moderada_em = now(), moderada_por = $3
+        WHERE id = $1 RETURNING id, espaco_id, status`,
+      [avaliacaoId, novo, String(autor?.operador || 'admin').slice(0, 200)],
+    );
+    if (!rows[0]) throw new ErroLoja('avaliação não encontrada', 404);
+    await recalcularNota(db, rows[0].espaco_id);
+    const { rows: e } = await db.query(
+      'SELECT loja_id, nota_media, avaliacoes_total FROM lojas_espacos WHERE id = $1',
+      [rows[0].espaco_id],
+    );
+    await registrarEvento(
+      db,
+      e[0].loja_id,
+      `avaliacao_${novo}`,
+      { avaliacao_id: rows[0].id, espaco_id: rows[0].espaco_id },
+      autor,
+    );
+    return { ...rows[0], ...comNota({ nota_media: e[0].nota_media, avaliacoes_total: e[0].avaliacoes_total }) };
+  });
+}
+
+// ------------------------------------------------------------------ candidatura
+// A empresa se candidata pela própria conta (formulário "Criar minha loja"):
+// a loja nasce em `rascunho`, marcada como candidatura, com o endereço
+// sugerido a partir do nome — e SEM o papel 'loja' (o painel só abre na
+// aprovação). O Admin confirma o endereço, escolhe o plano e aprova: ativa,
+// papel e contrato numa transação só.
+function slugSugerido(nome) {
+  const base = String(nome || '')
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 34)
+    .replace(/-+$/g, '');
+  return base.length >= 2 ? base : 'loja';
+}
+
+async function slugLivre(db, base) {
+  for (let n = 1; n <= 50; n++) {
+    const candidato = n === 1 ? base : `${base}-${n}`;
+    const { rows } = await db.query('SELECT 1 FROM lojas WHERE slug = $1', [candidato]);
+    if (!rows[0]) return candidato;
+  }
+  throw new ErroLoja('não foi possível sugerir um endereço — fale com a Mostraí', 409);
+}
+
+async function candidatarLoja(contaId, dados) {
+  const l = lerLoja(dados);
+  if (!l.documento) throw new ErroLoja('CNPJ ou CPF é obrigatório');
+  if (!l.telefone) throw new ErroLoja('WhatsApp ou telefone é obrigatório');
+  if (!l.cidade) throw new ErroLoja('cidade é obrigatória');
+  if (!l.uf) throw new ErroLoja('UF é obrigatória');
+  return emTransacao(async (db) => {
+    const { rows: conta } = await db.query(
+      'SELECT id, excluido_em, suspenso, conta_propria FROM anunciantes WHERE id = $1 FOR UPDATE',
+      [contaId],
+    );
+    if (!conta[0] || conta[0].excluido_em) throw new ErroLoja('conta não encontrada', 404);
+    if (conta[0].suspenso || conta[0].conta_propria) throw new ErroLoja('esta conta não pode abrir loja', 403);
+    const { rows: ja } = await db.query('SELECT id FROM lojas WHERE conta_id = $1', [contaId]);
+    if (ja[0]) throw new ErroLoja('esta conta já tem uma loja ou uma candidatura', 409);
+    const s = await slugLivre(db, slugSugerido(l.nome));
+    const { rows } = await db.query(
+      `INSERT INTO lojas (conta_id, slug, ${COLUNAS_LOJA.join(', ')}, candidatura_em)
+       VALUES ($1, $2, ${COLUNAS_LOJA.map((_, i) => `$${i + 3}`).join(', ')}, now()) RETURNING *`,
+      [contaId, s, ...COLUNAS_LOJA.map((c) => l[c])],
+    );
+    // Sem dado cadastral no histórico (ele é imutável e a recusa anonimiza).
+    await registrarEvento(db, rows[0].id, 'candidatura_recebida', {}, { operador: `conta:${contaId}` });
+    return rows[0];
+  });
+}
+
+// O que a conta vê da própria candidatura (a página "Criar minha loja").
+async function candidaturaDaConta(contaId) {
+  const { rows } = await pool.query(
+    `SELECT l.id, l.slug, l.nome, l.status, l.motivo_status, l.candidatura_em, l.recusada_em,
+            ('loja' = ANY(a.papeis)) AS aprovada
+       FROM lojas l JOIN anunciantes a ON a.id = l.conta_id WHERE l.conta_id = $1`,
+    [contaId],
+  );
+  return rows[0] || null;
+}
+
+async function candidaturasPendentes() {
+  const { rows } = await pool.query(
+    `SELECT l.*, a.nome_empresa AS conta_nome, a.contato_email AS conta_email
+       FROM lojas l JOIN anunciantes a ON a.id = l.conta_id
+      WHERE l.status = 'rascunho' AND l.candidatura_em IS NOT NULL
+      ORDER BY l.candidatura_em, l.id`,
+  );
+  return rows;
+}
+
+async function candidaturaPendente(db, lojaId) {
+  const { rows } = await db.query('SELECT * FROM lojas WHERE id = $1 FOR UPDATE', [lojaId]);
+  if (!rows[0]) throw new ErroLoja('loja não encontrada', 404);
+  if (rows[0].candidatura_em === null || rows[0].status !== 'rascunho') {
+    throw new ErroLoja('esta loja não é uma candidatura pendente', 409);
+  }
+  return rows[0];
+}
+
+async function aprovarCandidatura(lojaId, dados, autor, agora = new Date()) {
+  if (!dados.plano_loja_id) throw new ErroLoja('escolha o plano de loja');
+  return emTransacao(async (db) => {
+    const loja = await candidaturaPendente(db, lojaId);
+    const s = dados.slug === undefined || dados.slug === null || dados.slug === '' ? loja.slug : slug(dados.slug);
+    if (s !== loja.slug) {
+      try {
+        await db.query('UPDATE lojas SET slug = $2, atualizado_em = now() WHERE id = $1', [lojaId, s]);
+      } catch (err) {
+        if (unicoViolado(err)) throw new ErroLoja('esse endereço já é de outra loja', 409);
+        throw err;
+      }
+    }
+    await mudarStatus(lojaId, 'ativa', null, autor, db);
+    await require('../conta/modos').adicionarPapel(loja.conta_id, 'loja', db);
+    const assinatura = await criarAssinatura(
+      lojaId,
+      { plano_loja_id: dados.plano_loja_id, inicio: dados.inicio },
+      autor,
+      agora,
+      db,
+    );
+    await registrarEvento(db, lojaId, 'candidatura_aprovada', { slug: s, assinatura_id: assinatura.id }, autor);
+    return { loja_id: lojaId, slug: s, assinatura };
+  });
+}
+
+async function recusarCandidatura(lojaId, motivo, autor) {
+  const m = texto(motivo, 'motivo', { min: 3, max: 300, obrigatorio: true });
+  return emTransacao(async (db) => {
+    await candidaturaPendente(db, lojaId);
+    await mudarStatus(lojaId, 'encerrada', m, autor, db);
+    await db.query('UPDATE lojas SET recusada_em = now() WHERE id = $1', [lojaId]);
+    await registrarEvento(db, lojaId, 'candidatura_recusada', {}, autor);
+    return { loja_id: lojaId, status: 'encerrada' };
+  });
+}
+
+async function filasDoAdmin() {
+  const { rows } = await pool.query(
+    `SELECT (SELECT count(*)::int FROM lojas WHERE status = 'rascunho' AND candidatura_em IS NOT NULL) AS lojas_candidaturas,
+            (SELECT count(*)::int FROM lojas_espacos_avaliacoes WHERE status = 'pendente') AS lojas_avaliacoes`,
+  );
+  return rows[0];
+}
+
+// A conta só alcança o painel da loja com o papel 'loja' — candidatura ainda
+// não aprovada (ou recusada) não entra.
+async function lojaDaDona(contaId) {
+  const { rows } = await pool.query(
+    `SELECT l.id FROM lojas l JOIN anunciantes a ON a.id = l.conta_id
+      WHERE l.conta_id = $1 AND 'loja' = ANY(a.papeis)`,
+    [contaId],
+  );
+  return rows[0]?.id ?? null;
+}
+
 async function contatosDaLoja(lojaId) {
   const { rows } = await pool.query(
     `SELECT c.id, c.nome, c.email, c.telefone, c.mensagem, c.periodo_desejado, c.lido_em, c.respondido_em, c.criado_em,
-            e.slug AS espaco_slug, e.nome AS espaco_nome
+            c.formato_nome, e.slug AS espaco_slug, e.nome AS espaco_nome
        FROM lojas_contatos c LEFT JOIN lojas_espacos e ON e.id = c.espaco_id
       WHERE c.loja_id = $1 ORDER BY c.criado_em DESC, c.id DESC`,
     [lojaId],
@@ -850,10 +1287,44 @@ async function expurgarContatosAntigos() {
   return rowCount;
 }
 
+// Candidatura recusada (migration 125): o cadastro da empresa (nome, CNPJ ou
+// CPF, telefone, e-mail, descrição, endereço público) fica 6 meses — o mesmo
+// prazo da candidatura de ponto recusada — e então é anonimizado. A linha
+// fica (o histórico da loja é imutável e aponta para ela); a conta não muda.
+const RETENCAO_RECUSA_MESES = 6;
+
+async function anonimizarCandidaturasRecusadas() {
+  const { rowCount } = await pool.query(
+    `UPDATE lojas SET nome = 'Candidatura recusada', slug = 'recusada-' || id, razao_social = NULL, documento = NULL,
+            email = NULL, telefone = NULL, descricao = '', logo_url = NULL, cor_primaria = NULL, motivo_status = NULL,
+            atualizado_em = now()
+      WHERE recusada_em < now() - make_interval(months => $1) AND slug <> 'recusada-' || id`,
+    [RETENCAO_RECUSA_MESES],
+  );
+  return rowCount;
+}
+
+// Avaliação recusada pelo Admin não aparece em lugar nenhum; sai em 6 meses.
+async function expurgarAvaliacoesRecusadas() {
+  const { rowCount } = await pool.query(
+    `DELETE FROM lojas_espacos_avaliacoes
+      WHERE status = 'recusada' AND moderada_em < now() - make_interval(months => $1)`,
+    [RETENCAO_RECUSA_MESES],
+  );
+  return rowCount;
+}
+
+async function rodarRetencao() {
+  return {
+    contatos: await expurgarContatosAntigos(),
+    candidaturas: await anonimizarCandidaturasRecusadas(),
+    avaliacoes: await expurgarAvaliacoesRecusadas(),
+  };
+}
+
 let timerRetencao = null;
 function iniciarRetencao() {
-  const rodar = () =>
-    expurgarContatosAntigos().catch((err) => console.error('expurgo dos contatos da vitrine:', err.message));
+  const rodar = () => rodarRetencao().catch((err) => console.error('retenção do Marketplace:', err.message));
   rodar();
   timerRetencao = setInterval(rodar, 60 * 60 * 1000);
   timerRetencao.unref();
@@ -861,6 +1332,27 @@ function iniciarRetencao() {
 
 module.exports = {
   RETENCAO_CONTATOS_MESES,
+  RETENCAO_RECUSA_MESES,
+  DISPONIBILIDADES,
+  NOTA_INICIAL,
+  criarFormato,
+  atualizarFormato,
+  removerFormato,
+  espacoPublico,
+  registrarAvaliacao,
+  avaliacoesParaModeracao,
+  moderarAvaliacao,
+  slugSugerido,
+  candidatarLoja,
+  candidaturaDaConta,
+  candidaturasPendentes,
+  filasDoAdmin,
+  aprovarCandidatura,
+  recusarCandidatura,
+  lojaDaDona,
+  anonimizarCandidaturasRecusadas,
+  expurgarAvaliacoesRecusadas,
+  rodarRetencao,
   historico,
   buscarContas,
   moderarEspaco,
