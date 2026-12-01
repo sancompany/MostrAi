@@ -78,6 +78,21 @@ em `/ticket/*`, conta e login próprios (cookie `tick.sid`), sem nada da
 Mostraí. Porta de entrada, estado na esteira e pendências:
 `docs/trimundi/README.md`. Não misturar dado, regra nem migration dos dois.
 
+## San & Co. Core — outro projeto, no mesmo banco
+Desde 01/12/2026 (decisão do dono), o banco Supabase da Mostraí também hospeda o
+**San & Co. Core** (`sancompany/san_core`, sancocore.com.br), no **schema
+próprio `sancocore`**; o San Checkout segue em projeto separado. O Core usa o
+Supabase Auth deste projeto (`auth.users`, com o trigger
+`auth_users_cria_perfil`) e publica a chave `anon` no site dele. Regras para
+quem mexe aqui:
+- nunca `revoke`/`grant` em lote fora do próprio schema, nem tocar no
+  `sancocore` (as migrations dele moram no repositório do Core);
+- as tabelas do `public` e do `trimundi` seguem sem leitura para `anon`
+  (RLS ligado e nenhuma política): uma política nova aqui fica alcançável
+  pela chave pública do Core;
+- backup e restauração do banco levam os três schemas juntos.
+Detalhe e motivo: `CONSTRAINTS.md`, "Exceções registradas".
+
 ## Memória entre agentes (Claude Code, Codex, Jules)
 Este projeto agora também é trabalhado por mais de um agente de IA, em
 sessões que não compartilham memória entre si. `AGENTS.md` (raiz) e `.ia/`

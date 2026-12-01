@@ -296,6 +296,7 @@ Lei 10 pede. São regras, não limites: violar qualquer uma é defeito.
 | Lei | Exceção | Sai quando |
 |---|---|---|
 | 6 (backup) | Supabase gratuito sem backup automático | plano Pro |
+| Isolamento de banco (skill `classificar`) | **Banco compartilhado com o San & Co. Core** (decisão do dono, 01/12/2026): o limite de 2 projetos do plano Free é por conta, então o Core mora no projeto Supabase da Mostraí, no schema próprio `sancocore` (migrations no repositório `sancompany/san_core`; aplicadas em 01/12/2026 depois do backup, com a impressão digital de tabelas, funções, políticas e privilégios do `public` e do `trimundi` idêntica antes e depois). O Core usa o Supabase Auth do projeto e publica a chave `anon`: por isso `public` e `trimundi` continuam sem leitura para `anon` (RLS sem política; `trimundi` sem `usage`), e nenhuma migration daqui faz `revoke`/`grant` em lote fora do próprio schema. O San Checkout segue separado | o Core ganhar projeto próprio (plano Pro ou nova conta) |
 | 4/seguranca-san (Access) | `/admin` protegido por senha própria, não por Access | domínio no Cloudflare e Access configurado |
 | 6 (RLS) | autorização só na aplicação, sem RLS no banco | decisão do dono na Estação 4 — ver `CLAUDE.md` |
 | `classificar` / `leis` (um projeto por repositório e serviço; banco próprio por projeto) | a Trimundi mora neste repositório, nesta aplicação e neste banco, no esquema `trimundi` (09/11/2026) | venda pública com volume que peça serviço próprio, ou a Mostraí ser entregue a terceiro — detalhe em `docs/trimundi/CONSTRAINTS.md` |
