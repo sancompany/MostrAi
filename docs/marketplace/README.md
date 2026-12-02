@@ -207,6 +207,8 @@ Decisão do dono em 26/11/2026; exceção registrada no `CONSTRAINTS.md`
 
 ## Telas
 
+Mapa completo, tela por tela, com as entradas, as saídas e o estado desligado: `docs/marketplace/telas.md`.
+
 - **Admin → Lojas** (`public/admin/lojas.js`; o item só aparece com a
   chave ligada, via `GET /admin/marketplace/estado`):
   - *Lojas*: lista com situação; ficha com aprovação (modalidade,
