@@ -1,6 +1,33 @@
 # Current Handoff
 
 ## Updated
+2026-12-02 — **Marketplace: pacote da auditoria** (pedido do dono de
+01/12/2026), branch `claude/beautiful-faraday-cjq1nt-marketplace-melhorias`
+sobre `main` `81ec9f9`. Migration 127 (aditiva, só `lojas`). PR rascunho;
+merge, migration em produção e deploy **não autorizados ainda**.
+- E-mails pela fila (`src/lojas/emails.js`, modelos registrados em
+  `src/email/outbox.js`): candidatura/espaço/perfil → Admin; aprovada/
+  recusada, espaço revisado, perfil revisado, lead, contrato a 5 dias, fora
+  da vitrine → e-mail da conta. Fila guarda só ids; texto relido no envio;
+  revisão mais nova ou loja anonimizada = descartado.
+- Imagens: `prepararImagemWeb` (src/lib/ffmpeg.js) regrava sem metadados,
+  aplica a orientação EXIF à mão (`-noautorotate`; 5.1 e 6.1 iguais), foto
+  ≤1600 JPEG, logo ≤512 PNG/JPEG; arquivo antigo sai do bucket
+  (`removerImagemDaLoja`, só `lojas/loja-<id>-…`). **O upload agora depende
+  do FFmpeg** — a imagem de produção tem; o CI passou a instalar.
+- LGPD: `anonimizarLojaDaConta` na exclusão da conta (na hora) + rede de
+  segurança de hora em hora; razão social/documento 5 anos (`fiscal_ate`)
+  só se houve contrato; `expurgarFiscalVencido`.
+- Curadoria do perfil: nome/telefone/e-mail/logo da loja `ativa`/`suspensa`
+  editados pela dona vão para `alteracao_pendente`; Admin → Lojas → Perfis
+  pendentes. O Admin edita direto.
+- CPF/CNPJ com dígito (src/br/documento.js; CHECK aceita CNPJ alfanumérico);
+  limitador do contato por destino (`limitePorBaldes`); CSS dos filtros vs
+  botão do WhatsApp; `/sitemap.xml` com as lojas (handler antes do static).
+Não desfazer sem contexto: a loja anonimizada não volta com a recuperação
+da conta em 60 dias (decisão do dono). Termos §7 não foram mexidos (não
+pedido) — pendência em docs/marketplace/README.md, item 8.
+
 2026-11-30 — **Marketplace LIGADO em produção** (autorização do dono): PR
 #170 incorporado (`b201830`), migration 126 aplicada (20:26 UTC, 0 lojas),
 `MARKETPLACE_ATIVO=1` no serviço `mostrai` do Northflank (30 chaves; só essa

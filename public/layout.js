@@ -90,7 +90,7 @@
       `<a href="${href}" id="${id}" class="modo-aba"${ehAqui(href) ? ' aria-current="page"' : ''}>${texto}</a>`;
     return `
       ${aba('/anunciante/painel.html', 'navDashboard', 'Painel')}
-      <a href="/anunciante/minha-loja" id="navLoja" class="modo-aba"${ehAqui('/anunciante/minha-loja') ? ' aria-current="page"' : ''} hidden>Minha loja</a>
+      <a href="/anunciante/minha-loja" id="navLoja" class="modo-aba" data-mkt data-minha-loja${ehAqui('/anunciante/minha-loja') ? ' aria-current="page"' : ''} hidden>Minha loja</a>
       <a href="/anunciante/criar-loja" class="modo-aba" data-mkt data-criar-loja hidden>Criar loja</a>
       <a href="/planos.html" id="navPlanos"${ehAqui('/planos.html') ? ' aria-current="page"' : ''}>Planos</a>
       <div class="sino-wrap">
@@ -122,23 +122,28 @@
     // O Painel serve toda conta desde a Fatia 6 (dono de ponto que não
     // anuncia também mora nele): a aba nunca fica "bloqueada".
     marcar('navDashboard', papeis.length > 0);
-    // Marketplace de Lojas: a aba só existe para a conta com o papel 'loja'
-    // (dado pelo Admin ao criar a loja). Sem o papel, nem aparece.
-    const loja = document.getElementById('navLoja');
-    if (loja) loja.hidden = !papeis.includes('loja');
+    // Marketplace de Lojas: a aba "Minha loja" só existe para a conta com o
+    // papel 'loja' (dado pelo Admin ao criar a loja) E com o Marketplace
+    // ligado — quem decide é `pintarMarketplace`, como no item "Marketplace".
+    // Antes ela aparecia só pelo papel e, com a chave desligada, levava ao 404
+    // (docs/marketplace/telas.md, seção 3.3).
     temLoja = papeis.includes('loja');
     pintarMarketplace();
   };
 
-  // "Marketplace" e "Criar loja" só com o Marketplace ligado; "Criar loja"
-  // só para a conta que ainda não tem loja (a candidatura em análise também
-  // cai lá, e vê o andamento). Leitura do estado guardada 5 min na aba.
+  // "Marketplace", "Criar loja" e "Minha loja" só com o Marketplace ligado;
+  // "Criar loja" só para a conta que ainda não tem loja (a candidatura em
+  // análise também cai lá, e vê o andamento) e "Minha loja" só para a que tem.
+  // Desligado, todos continuam escondidos (nascem `hidden`). Leitura do estado
+  // guardada 5 min na aba.
   let temLoja = null;
   let mktAtivo = false;
   function pintarMarketplace() {
     if (!mktAtivo) return;
     document.querySelectorAll('[data-mkt]').forEach((el) => {
-      el.hidden = el.hasAttribute('data-criar-loja') ? temLoja !== false : false;
+      if (el.hasAttribute('data-criar-loja')) el.hidden = temLoja !== false;
+      else if (el.hasAttribute('data-minha-loja')) el.hidden = temLoja !== true;
+      else el.hidden = false;
     });
   }
   window.marketplaceAtivo = function marketplaceAtivo() {
@@ -397,7 +402,7 @@
       };
       document.querySelector('header.site nav.main').innerHTML = `
         ${aba('/anunciante/painel.html', 'anunciante', 'Painel')}
-        ${papeis.includes('loja') ? '<a href="/anunciante/minha-loja" class="modo-aba">Minha loja</a>' : ''}
+        ${papeis.includes('loja') ? '<a href="/anunciante/minha-loja" class="modo-aba" data-mkt data-minha-loja hidden>Minha loja</a>' : ''}
         ${LINK_MARKETPLACE}
         <a href="/anunciante/criar-loja" class="modo-aba" data-mkt data-criar-loja hidden>Criar loja</a>
         <a href="/planos.html"${ehAqui('/planos.html') ? ' aria-current="page"' : ''}>Planos</a>

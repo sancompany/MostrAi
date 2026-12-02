@@ -53,8 +53,8 @@ async function limparDeVezEmQuando() {
 // a contagem vivia num Map, regra e armazenamento eram a mesma coisa e o
 // teste só existia porque tudo era síncrono; ao mover pro banco, ou a suíte
 // inteira passava a precisar de Postgres, ou a regra saía de dentro do I/O.
-function decidir({ quantidade, desde, agora = Date.now() }) {
-  if (quantidade <= MAX) return { bloquear: false };
+function decidir({ quantidade, desde, agora = Date.now(), max = MAX }) {
+  if (quantidade <= max) return { bloquear: false };
   const faltam = Math.max(1, Math.ceil((JANELA_MS - (agora - new Date(desde).getTime())) / 60000));
   return { bloquear: true, faltamMinutos: faltam };
 }
@@ -300,7 +300,35 @@ async function descontarAcerto(req, res) {
   }
 }
 
+// Baldes sob medida para um formulário público (Marketplace, pedido de
+// orçamento — auditoria de 01/12/2026). O balde único por IP+rota trava
+// junto quem divide o IP: na operadora com CGNAT, dezenas de pessoas saem
+// pelo mesmo endereço. `baldesDe(req, ip)` devolve [{ chave, max, janelaMs }]
+// — por exemplo, um teto apertado para o mesmo IP no mesmo destino e tetos
+// largos para o IP sozinho e para o destino sozinho. Estourar qualquer um dá
+// 429. Banco fora: segue (mesma escolha do limitador acima). Janela: a
+// mesma de 15 minutos (a limpeza oportunista apaga por ela).
+function limitePorBaldes(baldesDe) {
+  return async (req, res, next) => {
+    try {
+      limparDeVezEmQuando();
+      for (const b of baldesDe(req, ipDoCliente(req))) {
+        const v = decidir({ ...(await contar(b.chave)), max: b.max });
+        if (v.bloquear) {
+          res.setHeader('Retry-After', v.faltamMinutos * 60);
+          return res.status(429).json({ erro: `muitos envios — espere ${v.faltamMinutos} minuto(s) e tente de novo` });
+        }
+      }
+      next();
+    } catch (err) {
+      console.error('limite de tentativas indisponível:', err.message);
+      next();
+    }
+  };
+}
+
 module.exports = {
+  limitePorBaldes,
   limiteTentativas,
   limiteTentativasPorAlvo,
   descontarAcerto,

@@ -73,7 +73,7 @@ const novoPlano = (modalidade = 'mensal') =>
 
 const CANDIDATURA = (nome, modalidade) => ({
   nome,
-  documento: '12.345.678/0001-99',
+  documento: '11.222.333/0001-81',
   telefone: '(16) 99999-0000',
   cidade: 'Matão',
   uf: 'SP',
@@ -792,13 +792,20 @@ test('rotas do funil: modalidade na candidatura, aprovação por taxa, condiçõ
     assert.ok(expG0.assinaturas_da_loja.length && expG0.assinaturas_da_loja.every((x) => !('criado_por' in x)));
     assert.ok(!JSON.stringify([painel.corpo, editado.corpo, fichaG0.corpo, exp, expG0]).includes('admin-teste'));
 
-    // Foto nova num espaço aprovado: volta à fila.
+    // Foto nova num espaço aprovado: volta à fila (a foto é recodificada pelo
+    // FFmpeg — sem ele na máquina, esta parte é pulada).
     const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32)]);
-    const foto = await app.subir(`/conta/loja/espacos/${esp.corpo.id}/foto`, PNG, 'f.png', daConta);
-    assert.strictEqual(foto.status, 200, JSON.stringify(foto.corpo));
-    assert.strictEqual(foto.corpo.revisao_exigida, true);
-    assert.strictEqual((await doEspaco(esp.corpo.id)).status, 'pendente_aprovacao');
-    assert.strictEqual((await app.chamar('GET', `/marketplace/api/lojas/${ap.corpo.slug}/espacos/rota-1`)).status, 404);
+    if (require('./apoio-imagem').temFfmpeg) {
+      const real = require('./apoio-imagem').pngComTransparencia({ largura: 64, altura: 64 });
+      const foto = await app.subir(`/conta/loja/espacos/${esp.corpo.id}/foto`, real, 'f.png', daConta);
+      assert.strictEqual(foto.status, 200, JSON.stringify(foto.corpo));
+      assert.strictEqual(foto.corpo.revisao_exigida, true);
+      assert.strictEqual((await doEspaco(esp.corpo.id)).status, 'pendente_aprovacao');
+      assert.strictEqual(
+        (await app.chamar('GET', `/marketplace/api/lojas/${ap.corpo.slug}/espacos/rota-1`)).status,
+        404,
+      );
+    }
 
     // Filtros pela rota: opções e parâmetro inválido.
     const opcoes = await app.chamar('GET', '/marketplace/api/filtros');

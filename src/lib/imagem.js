@@ -13,4 +13,48 @@ function tipoDaImagem(buffer) {
 
 const EXTENSAO = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 
-module.exports = { tipoDaImagem, EXTENSAO };
+// A orientação EXIF (tag 0x0112) de um JPEG — 1 a 8; 1 quando não há (ou o
+// cabeçalho não se lê). A foto de celular sai "deitada" nos bytes, com a
+// orientação só no EXIF: ao tirar o EXIF (que leva junto GPS e o aparelho),
+// a rotação precisa ser aplicada nos pixels antes — senão a foto aparece de
+// lado na vitrine. Leitura defensiva: todo deslocamento é conferido contra o
+// tamanho do buffer (o arquivo vem de fora).
+function orientacaoExif(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer[0] !== 0xff || buffer[1] !== 0xd8) return 1;
+  let p = 2;
+  while (p + 4 <= buffer.length && buffer[p] === 0xff) {
+    const marcador = buffer[p + 1];
+    if (marcador === 0xda || marcador === 0xd9) break; // começo da imagem / fim
+    const tamanho = buffer.readUInt16BE(p + 2);
+    if (tamanho < 2) break;
+    const inicio = p + 4;
+    if (
+      marcador === 0xe1 &&
+      inicio + 14 <= buffer.length &&
+      buffer.toString('latin1', inicio, inicio + 6) === 'Exif\0\0'
+    ) {
+      const tiff = inicio + 6;
+      const ordem = buffer.toString('latin1', tiff, tiff + 2);
+      if (ordem !== 'II' && ordem !== 'MM') return 1;
+      const le = ordem === 'II';
+      const u16 = (o) => (o + 2 <= buffer.length ? (le ? buffer.readUInt16LE(o) : buffer.readUInt16BE(o)) : null);
+      const u32 = (o) => (o + 4 <= buffer.length ? (le ? buffer.readUInt32LE(o) : buffer.readUInt32BE(o)) : null);
+      const ifd = u32(tiff + 4);
+      if (ifd === null) return 1;
+      const entradas = u16(tiff + ifd);
+      if (entradas === null) return 1;
+      for (let i = 0; i < Math.min(entradas, 512); i++) {
+        const e = tiff + ifd + 2 + i * 12;
+        if (u16(e) === 0x0112) {
+          const v = u16(e + 8);
+          return v >= 1 && v <= 8 ? v : 1;
+        }
+      }
+      return 1;
+    }
+    p = inicio + tamanho - 2;
+  }
+  return 1;
+}
+
+module.exports = { tipoDaImagem, EXTENSAO, orientacaoExif };

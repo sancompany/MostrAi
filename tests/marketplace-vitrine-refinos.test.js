@@ -52,7 +52,7 @@ const novoPlano = () =>
 
 const CANDIDATURA = (nome) => ({
   nome,
-  documento: '12.345.678/0001-99',
+  documento: '11.222.333/0001-81',
   telefone: '(16) 99999-0000',
   cidade: 'Matão',
   uf: 'SP',
@@ -132,7 +132,7 @@ test('candidatura: loja em rascunho com endereço sugerido, sem o papel "loja"; 
   assert.ok(loja.candidatura_em);
   assert.strictEqual(loja.slug, lojas.slugSugerido(nome));
   assert.match(loja.slug, /^paineis-sao-joao-/);
-  assert.strictEqual(loja.documento, '12345678000199');
+  assert.strictEqual(loja.documento, '11222333000181');
   assert.strictEqual(loja.telefone, '16999990000');
   assert.ok(!(await papeis(conta.id)).includes('loja'), 'sem o papel antes da aprovação');
   assert.strictEqual(await lojas.lojaDaDona(conta.id), null);
@@ -222,7 +222,7 @@ test('recusa: encerra com motivo, a conta vê o motivo e, depois de 6 meses, o c
 
   // Antes dos 6 meses nada muda; depois, o cadastro sai (a linha fica).
   await lojas.anonimizarCandidaturasRecusadas();
-  assert.strictEqual((await lojas.ficha(cand.id)).documento, '12345678000199');
+  assert.strictEqual((await lojas.ficha(cand.id)).documento, '11222333000181');
   await pool.query("UPDATE lojas SET recusada_em = now() - interval '7 months' WHERE id = $1", [cand.id]);
   assert.ok((await lojas.anonimizarCandidaturasRecusadas()) >= 1);
   const f = await lojas.ficha(cand.id);
@@ -454,7 +454,7 @@ test('card enxuto: só foto, logo da loja, nome, estrelas e selo (mais cidade/UF
   assert.strictEqual(d.espaco.preco, 100);
   assert.strictEqual(d.espaco.descricao, 'Longa');
   assert.ok(!('id' in d.espaco) && !('id' in d.loja));
-  for (const proibido of ['documento', 'razao_social', 'conta_id', '12345678000199']) {
+  for (const proibido of ['documento', 'razao_social', 'conta_id', '11222333000181']) {
     assert.ok(!JSON.stringify(d).includes(proibido), proibido);
   }
 });

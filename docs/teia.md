@@ -3,6 +3,11 @@
 Mapa de todas as **387 funções** do produto e de como se ligam. Lido do código
 em 15/09/2026 por doze leituras independentes, uma por superfície.
 
+> **02/12/2026 — Marketplace de Lojas:** superfície nova, com 33 funções, no
+> fim do mapa ([Marketplace de Lojas](#marketplace-de-lojas)), lida do código
+> com o pacote da auditoria (PR #173, migration 127). O total de 387 abaixo é
+> o da leitura de 15/09 e não inclui o Marketplace.
+
 > **27/09/2026 — QR Code institucional (RN-66, ADR-024):**
 > `src/midias/qr-institucional.js` — `linkPermanente` (`SITE_URL/q/anuncie`,
 > o que vai no QR), `validarDestino` (gravação e leitura), `lerEstado` /
@@ -91,6 +96,7 @@ informação, catalogados em `docs/furos.md`.
 | [Superfície da API](#superf-cie-da-api) | 115 |
 | [Contato fora do site](#contato-fora-do-site) | 28 |
 | [Conteúdo informativo](#conte-do-informativo) | 27 |
+| [Marketplace de Lojas](#marketplace-de-lojas) | 33 |
 
 ---
 
@@ -2141,3 +2147,208 @@ Superfície informativa pública do Mostraí: 10 páginas HTML em `/home/user/Mo
 - ESPECIFICAÇÃO NÃO VALIDADA: public/index.html pede 'imagem ou vídeo curto de 15 a 30 segundos em formato 9:16'. O upload (src/anunciantes/routes.js linha 27) aceita qualquer image/* ou video/* até 200 MB, e não há nenhuma checagem de duração em src/lib/ffmpeg.js — um vídeo de 3 minutos entra, é…
 - ITEM 8 DA SPEC (pendência declarada no CLAUDE.md): 'desconto de comodato por linha da grade' — o comodatário que quer mais espaço do que a cota paga plano de anunciante com desconto, por linha da grade, válido a partir da aprovação da conta e nunca revogado (docs/specs/2026-09-12-mostrai.md, item…
 - ROTAS PÚBLICAS CONSUMIDAS PELO SITE PÚBLICO: GET /planos (planos.page.js), GET /pontos e GET /pontos/fluxo (pontos.page.js, index.page.js, planos.page.js), GET /categorias (formulario.js, via data-categorias em seja-um-ponto.html), POST /candidaturas (seja-um-ponto.page.js e…
+
+---
+
+## Marketplace de Lojas
+
+Lido do código em 02/12/2026, com o pacote da auditoria (PR #173, migration 127). O Marketplace é um módulo à parte da Mostraí Core: `src/lojas/` (`repository.js`, `routes.js`, `emails.js`, `paginas/*.html`), `public/vitrine/*.js` e `public/admin/lojas.js`. As tabelas são próprias: `lojas`, `planos_loja`, `assinaturas_loja`, `assinaturas_loja_pagamentos`, `lojas_espacos`, `lojas_espacos_formatos`, `lojas_espacos_avaliacoes`, `lojas_contatos` e `lojas_eventos`. Nada daqui lê ou escreve plano, assinatura, ponto, tela ou playlist da rede própria. Os únicos pontos de contato com a Core são cinco: o rótulo `loja` em `anunciantes.papeis`, a conta (sessão, e-mail, exclusão), a fila de e-mails (`email_outbox`), o limitador (`tentativas_acesso`) e o `/sitemap.xml`. Tudo fica desligado sem `MARKETPLACE_ATIVO=1`: o router se retira e responde o 404 do site.
+
+O caminho de uma loja: conta → candidatura com modalidade → aprovação no Admin (por taxa, ativa na hora; no contrato, aguarda o primeiro pagamento) → configuração → cada espaço pela curadoria → vitrine → pedido de orçamento → e-mail à dona. Na exclusão da conta, a loja é anonimizada na hora.
+
+### Chave e portas
+
+**ativo() / router.use(coberto) — a chave do Marketplace** — Sem `MARKETPLACE_ATIVO=1`, todo caminho de `PREFIXOS` (`/admin/lojas`, `/conta/loja`, `/marketplace`, `/loja`, `/anunciante/minha-loja`, `/anunciante/criar-loja`) cai em `next('router')` e quem responde é o 404 do site. As exceções são as duas perguntas de estado.
+  · `src/lojas/routes.js` · rotas: `GET /admin/marketplace/estado`, `GET /marketplace/api/estado` · papéis: sistema
+  · ← `src/server.js` (montado depois do `requireAdminSession` do `/admin`)  → menu público (`layout.js`) e menu do Admin (`marketplaceNoMenu`)
+  · **cliente sabe:** Com a chave desligada, nada: o item "Eventos/Marketplace" some do menu e as URLs dão 404, como se o módulo não existisse.
+
+**window.marketplaceNoMenu() — item "Lojas" do Admin** — Pergunta `GET /admin/marketplace/estado` e só mostra o módulo Lojas com a chave ligada. Se a pergunta falhar, o módulo não aparece.
+  · `public/admin/lojas.js`, `public/admin/index.page.js` (`mostrarApp`) · papéis: admin
+  · **cliente sabe:** O Admin vê ou não o item; não há texto explicando o motivo.
+
+### Candidatura e aprovação
+
+**candidatarLoja(contaId, dados) — "Criar minha loja"** — Exige a modalidade (`taxa`/`mensal`/`anual`), o CPF/CNPJ (com dígito verificador), o telefone, a cidade e a UF. A loja nasce em `rascunho` com `candidatura_em`, a `modalidade_solicitada` e o endereço sugerido do nome (`slugSugerido` + `slugLivre`, com sufixo `-2`… se o nome já existe). A conta **não** ganha o papel `loja`. O evento `candidatura_recebida` não guarda dado cadastral. Depois do commit, `avisos.avisarCandidatura`.
+  · `src/lojas/repository.js` · rotas: `POST /conta/loja/candidatura` (com `limiteTentativas`), `GET /conta/loja/candidatura` · papéis: conta logada
+  · ← `/anunciante/criar-loja` (`criar-loja.page.js`: `mostrar`, `carregar`, `slugDe`)  → fila do Admin (`renderLojasCandidaturas`); e-mail `loja_candidatura_interna`
+  · **cliente sabe:** A página mostra "em análise"; quando houver decisão, mostra aprovada ou recusada, com o motivo. A promessa de prazo de resposta não existe na tela.
+
+**documento(v) — CPF/CNPJ com dígito** — Usa `validarCpfOuCnpj`/`limpar` de `src/br/documento.js`, o mesmo validador do cadastro da conta, que aceita o CNPJ alfanumérico de julho/2026. Vale para a candidatura, o cadastro do Admin e a edição em rascunho. O CHECK `lojas_documento_check` (migration 127) aceita `[0-9]{11}` ou `[0-9A-Z]{12}[0-9]{2}`.
+  · `src/lojas/repository.js` (`lerLoja`) · papéis: conta, admin
+  · **cliente sabe:** "CPF inválido — confira os números." / "CNPJ inválido — confira os caracteres." na hora do envio.
+
+**aprovarLoja(lojaId, dados) — aprovação comercial** — Funciona tanto para candidatura quanto para loja criada pela Mostraí. Numa transação: confirma ou troca o `slug` e fixa a modalidade (a pedida, por padrão).
+  - **Por taxa:** exige o `taxa_percentual` (0–30) e a loja fica `ativa`.
+  - **Mensal/Anual+:** exige um plano da mesma modalidade; `criarAssinatura` cria o contrato e a loja fica `aguardando_pagamento`.
+  - Em qualquer caso, `adicionarPapel(conta,'loja')` e evento `loja_aprovada`. Depois do commit, `avisos.avisarAprovada`.
+  · `src/lojas/repository.js` · rotas: `POST /admin/lojas/candidaturas/:id/aprovar`, `POST /admin/lojas/:id/aprovar` · papéis: admin
+  · ← `renderLojasCandidaturas` / ficha da loja  → painel da dona abre; e-mail `loja_aprovada`
+  · **cliente sabe:** Por e-mail. Por taxa: "cadastre os seus espaços" e o percentual. No contrato: o valor por mês, o prazo, as datas e "PRÓXIMO PASSO: o pagamento da primeira mensalidade". No painel, o aviso de "aguardando o pagamento".
+
+**recusarCandidatura(lojaId, motivo)** — Leva a loja a `encerrada` com motivo (3–300 caracteres) e marca `recusada_em`. Evento `candidatura_recusada`. Depois do commit, `avisos.avisarRecusada`. Em 6 meses o cadastro é anonimizado (`anonimizarCandidaturasRecusadas`).
+  · `src/lojas/repository.js` · rotas: `POST /admin/lojas/candidaturas/:id/recusar` · papéis: admin
+  · **cliente sabe:** O e-mail "Sua candidatura de loja não foi aprovada" traz o motivo; a página "Criar minha loja" também mostra.
+
+**candidaturasPendentes / candidaturaDaConta / candidaturaPendente** — `candidaturasPendentes` é a fila do Admin (rascunho com `candidatura_em`). `candidaturaDaConta` é o que a conta vê do próprio pedido. `candidaturaPendente` é a trava de que a loja ainda é uma candidatura em rascunho.
+  · `src/lojas/repository.js` · rotas: `GET /admin/lojas/candidaturas`, `GET /conta/loja/candidatura` · papéis: admin, conta
+  · **cliente sabe:** O status e o motivo; nada de quem analisou.
+
+### Contrato, pagamento e situação
+
+**situacao(loja, assinatura, conta) / visivelSql(l, p) — a mesma régua em JS e em SQL** — Decide se a loja aparece na vitrine: loja `ativa`, conta de pé (sem `suspenso` nem `excluido_em`) e, no contrato, assinatura ativa, vigente hoje (relógio de Matão) e em dia (`pago_ate` + tolerância). Por taxa não há contrato. A situação vira um destes valores: `na_vitrine`, `aguardando_inicio`, `vencida`, `inadimplente`, `sem_assinatura`, `conta_indisponivel` ou o próprio status da loja.
+  · `src/lojas/repository.js` · papéis: sistema
+  · ← `ficha`, `listarLojas`, `vitrine`, `lojaVisivel`, `lojasDoSitemap`, `espacosParaModeracao`
+  · **cliente sabe:** O painel da dona traduz a situação ("na vitrine", "aguardando o pagamento"…); o Admin vê a situação na lista.
+
+**criarAssinatura / registrarPagamento / cancelarAssinatura** — Contrato copiado do plano (início + N meses − 1 dia, `fimDoContrato`), com uma ativa por loja; a vencida é encerrada na renovação. O pagamento é registrado pelo Admin (`pago_ate` nunca volta nem passa do fim; linha imutável). O primeiro pagamento tira a loja de `aguardando_pagamento`. O cancelamento exige motivo.
+  · `src/lojas/repository.js` · rotas: `POST /admin/lojas/:id/assinaturas`, `POST /admin/lojas/assinaturas/:id/pagamentos`, `POST /admin/lojas/assinaturas/:id/cancelar` · papéis: admin
+  · → `situacao`; `verificarContratos` (e-mails)
+  · **cliente sabe:** O painel mostra o contrato e o "pago até". Ainda **não há cobrança automática**: o pagamento é combinado com a Mostraí (Pix, boleto ou cartão fora da plataforma) e registrado à mão.
+
+**alterarCondicoes / condicoesDe / condicoesComerciais** — O Admin muda o percentual da taxa ou a modalidade de uma loja aprovada. `condicoesDe` é o lugar único de onde a V2 do San Checkout vai ler o percentual da Mostraí. `isencao_tarifa_gateway` é travada em falso por CHECK.
+  · `src/lojas/repository.js` · rotas: `POST /admin/lojas/:id/condicoes` · papéis: admin
+  · **cliente sabe:** O painel mostra a modalidade e o percentual. A taxa sobre vendas não é cobrada enquanto não houver venda pela plataforma.
+
+**verificarContratos(agora) — avisos de contrato** — Roda na volta de hora em hora (`rodarRetencao`). Para cada contrato ativo de loja ativa com conta de pé:
+  - fim em até 5 dias → `loja_contrato_vencendo:<id>:<fim>`;
+  - fim já passou (até 30 dias) → `loja_fora_vitrine:<id>:vencida`;
+  - pago + tolerância já passou → `loja_fora_vitrine:<id>:inadimplente:<pago_ate>`.
+  A chave segura um e-mail por fato.
+  · `src/lojas/emails.js` · papéis: sistema
+  · ← `iniciarRetencao` (`src/server.js`)  → `email_outbox`
+  · **cliente sabe:** "Seu contrato termina em breve" (data e como renovar) e "Sua loja saiu da vitrine" (vencido ou em atraso; volta sozinha quando o pagamento é registrado).
+
+### Painel da dona (`/anunciante/minha-loja`)
+
+**exigirDonaDaLoja / exigirConfiguravel — as portas do painel** — A conta só alcança a PRÓPRIA loja e precisa do papel `loja`; nenhum id de loja vem da requisição. Uma candidatura ainda sem aprovação recebe 403 com o status. Loja em `aguardando_pagamento` ou `encerrada` só lê: toda rota que configura responde 409.
+  · `src/lojas/routes.js` · papéis: dona da loja
+  · **cliente sabe:** "a configuração da loja abre depois da confirmação do pagamento pela Mostraí" (`travarConfiguracao` no painel).
+
+**fichaDaDona(lojaId) — GET /conta/loja** — A ficha com a situação, as condições, o contrato, os espaços (com formatos e o estado da curadoria) e o total de contatos. Ficam de fora `aprovado_por` e `criado_por`, porque o login de quem operou no Admin é dado interno.
+  · `src/lojas/repository.js` · rotas: `GET /conta/loja` · papéis: dona
+  · → `minha-loja.page.js`: `carregar`, `desenharSituacao`, `desenharAvisos`, `desenharEspacos`, `desenharPerfil`
+  · **cliente sabe:** Os avisos do painel: pagamento pendente, ajuste pedido (com motivo), pedidos não lidos, perfil em revisão ou recusado.
+
+**atualizarLoja(id, dados, autor, {soVitrine}) — perfil da loja** — A dona edita o perfil. Razão social e documento ela só muda em `rascunho`; o slug nunca. **Curadoria do perfil (migration 127):** na loja `ativa`/`suspensa`, nome, telefone e e-mail vão para `alteracao_pendente`, mesclados com o pedido anterior (`juntarAlteracao`: o campo que volta ao valor da vitrine sai do pedido). Descrição, cor e cidade/UF mudam na hora. O Admin edita direto (`PATCH /admin/lojas/:id`).
+  · `src/lojas/repository.js` · rotas: `PATCH /conta/loja`, `PATCH /admin/lojas/:id` · papéis: dona, admin
+  · ← `minha-loja.page.js` (submit de `formLojaPerfil`)  → `avisos.avisarPerfilPendente` → fila "Perfis pendentes"
+  · **cliente sabe:** "Perfil salvo. Nome, logo e contato vão para a revisão da Mostraí antes de aparecer na vitrine." O aviso `desenharRevisaoDoPerfil` diz o que está em revisão. O formulário mostra o valor pedido, para que salvar a descrição não desfaça o pedido. **Os Termos ainda não falam desta revisão**: a Política fala.
+
+**perfisPendentes / revisarPerfil(lojaId, {acao, motivo})** — Fila do Admin com o que está na vitrine e o que a dona pediu, lado a lado. Aprovar aplica o pedido; se havia logo nova, a antiga sai do bucket. Recusar exige motivo (3–500) e a logo enviada sai do bucket. Eventos `perfil_aprovado`/`perfil_recusado`; depois do commit, `avisos.avisarPerfilRevisado`.
+  · `src/lojas/repository.js` · rotas: `GET /admin/lojas/perfis/pendentes`, `POST /admin/lojas/:id/perfil/revisao` · papéis: admin
+  · ← `renderLojasPerfisPendentes` (aba "Perfis pendentes", contador `lojas_perfis_pendentes`)
+  · **cliente sabe:** E-mail "Alteração do perfil aprovada" ou "não aprovada" (com o motivo) e o aviso no painel.
+
+**gravarImagem(alvo, ids, buffer, {daDona}) — logo e foto** — O tipo é conferido pelos bytes (`tipoDaImagem`) e a loja ou o espaço é conferido antes de subir. `prepararImagemWeb` regrava sem metadados, na orientação certa: foto até 1600 px (JPEG), logo até 512 px (PNG/JPEG). Sobe com `subirParaStorage` e o arquivo anterior que mudou de caminho sai (`removerImagemDaLoja`). Logo da dona numa loja aprovada sobe como `loja-<id>-logo-<versão>` e entra em `alteracao_pendente`. Foto nova num espaço aprovado derruba a aprovação (`invalidarAprovacao`) e avisa o Admin.
+  · `src/lojas/repository.js` · rotas: `POST /conta/loja/logo`, `POST /conta/loja/espacos/:espaco/foto`, `POST /admin/lojas/:id/logo` · papéis: dona, admin
+  · ← `receberImagem` (multer, 5 MB → 413)  → Storage público `lojas/`
+  · **cliente sabe:** "Logo enviado para a revisão da Mostraí — a vitrine mostra o logo atual até a aprovação." Imagem ilegível ou acima de 32 MP recebe 400 com a frase do FFmpeg. Nada diz à pessoa que o GPS da foto foi removido; a Política diz.
+
+**prepararImagemWeb / orientacaoExif / removerDoStorage — a imagem que vai a público** — `orientacaoExif` lê a tag 0x0112 do JPEG com todo deslocamento conferido. O FFmpeg roda com `-noautorotate`, a rotação à mão (`ROTACAO_EXIF`), `-map_metadata -1` e `bitexact`, no teto de pixels, memória e fila do criativo. `removerDoStorage` nunca falha quem chama; `removerImagemDaLoja` só apaga `lojas/loja-<id>-…` da própria loja.
+  · `src/lib/ffmpeg.js`, `src/lib/imagem.js`, `src/lojas/repository.js` (`caminhoDaImagem`) · papéis: sistema
+  · **cliente sabe:** Invisível. É o que impede a localização da casa de quem fotografou de ficar num bucket público.
+
+### Espaços e curadoria
+
+**criarEspaco / atualizarEspaco — o espaço e o "enviar para aprovação"** — Valida tipo, endereço, coordenadas (6 casas), preço com período, disponibilidade (4 selos) e benefícios (até 12). O pedido "publicar" vira `pendente_aprovacao`; só vai direto a `publicado` quem está pausado com aprovação vigente. Mudança em `CAMPOS_CRITICOS` (nome, tipo, endereço, bairro, cidade/UF, coordenadas, preço) derruba a aprovação e devolve o espaço à fila. Espaço bloqueado pelo Admin não é enviado. Depois do commit, `avisos.avisarEspacoNaFila`.
+  · `src/lojas/repository.js` · rotas: `POST /conta/loja/espacos`, `PATCH /conta/loja/espacos/:espaco` · papéis: dona
+  · ← `minha-loja.page.js` (`abrirEspaco`, `botaoPrincipal`)  → fila "Espaços pendentes"; e-mail `loja_espaco_pendente_interno`
+  · **cliente sabe:** O status no card ("em análise", "ajuste pedido", "na vitrine", "pausado") e `revisao_exigida` na resposta.
+
+**criarFormato / atualizarFormato / removerFormato — pacotes de exibição** — Até 20 por espaço: duração, exibições por hora e preço por período, ou "sob consulta". Criar, editar ou remover formato de espaço aprovado o devolve à fila e avisa o Admin. O pedido que citou um formato removido guarda o nome.
+  · `src/lojas/repository.js` · rotas: `POST /conta/loja/espacos/:espaco/formatos`, `PATCH|DELETE /conta/loja/formatos/:formato` · papéis: dona
+  · ← `minha-loja.page.js` (`abrirFormatos`, `desenharFormatos`)
+  · **cliente sabe:** `revisao_exigida` na resposta; o card volta para "em análise".
+
+**invalidarAprovacao(db, …) / revisarEspaco(espacoId, {acao, motivo})** — `invalidarAprovacao` é a mudança crítica feita fora da edição (foto, formatos). `revisarEspaco` é a decisão do Admin: aprovar põe o espaço na vitrine (`aprovado_em`, `aprovado_por`); ajuste devolve com motivo (3–500). Só vale para espaço na fila e sem bloqueio. Depois do commit, `avisos.avisarEspacoRevisado`.
+  · `src/lojas/repository.js` · rotas: `POST /admin/lojas/espacos/:espaco/revisao`, `GET /admin/lojas/espacos/pendentes` · papéis: admin
+  · ← `renderLojasEspacosPendentes`  → vitrine; e-mail `loja_espaco_revisado`
+  · **cliente sabe:** "Espaço aprovado" ou "Ajuste pedido no espaço" com "O que ajustar: …", por e-mail e no card.
+
+**moderarEspaco / espacosParaModeracao — o bloqueio do Admin** — Bloquear tira o espaço da vitrine (`pausado`), derruba a aprovação e trava o reenvio. Liberar só destrava: para voltar, o espaço passa de novo pela fila. O CHECK do banco impede `publicado` com bloqueio.
+  · `src/lojas/repository.js` · rotas: `POST /admin/lojas/:id/espacos/:espaco/moderacao`, `GET /admin/lojas/espacos` · papéis: admin
+  · ← `renderLojasModeracao`
+  · **cliente sabe:** O motivo do bloqueio aparece no painel. **Não há e-mail de bloqueio** (o pacote da auditoria não pediu).
+
+### Vitrine pública
+
+**vitrine(filtros) / filtrosDaVitrine — `/marketplace`** — Cards enxutos de espaço publicado, sem bloqueio, de loja visível. Filtros: cidade/UF, tipo, disponibilidade (ou `com_vaga`) e busca por nome, bairro, cidade ou loja. Ordem: recentes, avaliados ou cidade. As opções do filtro são só o que existe na vitrine hoje.
+  · `src/lojas/repository.js` · rotas: `GET /marketplace/api/espacos`, `GET /marketplace/api/filtros` · papéis: visitante
+  · ← `marketplace.page.js` (`filtros`, `carregar`, `vazio`; `vitrine-comum.js`: `cartao`, `estrelas`, `seloDisponibilidade`)  → `/loja/<slug>/<espaco>`
+  · **cliente sabe:** Nota "5,0 · Novo" sem avaliação aprovada (decisão do dono), a disponibilidade e a contagem. No celular, os filtros param antes do botão do WhatsApp (`vitrine.css`, desde 01/12/2026).
+
+**lojaPublica / espacoPublico / lojaVisivel — páginas da loja e do espaço** — Só dados públicos (`LOJA_PUBLICA`: nunca documento, razão social, conta ou contrato). O espaço vem inteiro, com os formatos e as 30 avaliações aprovadas. As páginas HTML saem com título, `og:*` e `canonical` escapados (`escHtml`, `ogImagem`) e `no-store, no-transform` (decisão D6).
+  · `src/lojas/repository.js`, `src/lojas/routes.js` · rotas: `GET /marketplace/api/lojas/:slug`, `GET /marketplace/api/lojas/:slug/espacos/:espaco`, `GET /loja/:slug`, `GET /loja/:slug/:espaco` · papéis: visitante
+  · ← `loja.page.js` (`desenharLoja`), `espaco.page.js` (`desenhar`, `enviar`); compartilhar (`ligarCompartilhar`, `ligarCopiar`)
+  · **cliente sabe:** Tudo o que a loja publicou e foi aprovado. O perfil em revisão **não** aparece até a aprovação.
+
+**registrarContato(slug, dados) — pedido de orçamento** — Só para loja visível e espaço publicado dela; o formato precisa ser do espaço. O mesmo e-mail e mensagem em 10 minutos dá 409; o campo isca `site` responde 201 sem gravar. Depois do insert, `avisos.avisarLead`.
+  · `src/lojas/repository.js` · rotas: `POST /marketplace/api/lojas/:slug/contato` (com `limiteDoContato`) · papéis: visitante
+  · ← formulário da página da loja/espaço  → `lojas_contatos`; e-mail `loja_lead` à dona; painel (`desenharContatos`)
+  · **cliente sabe:** Quem pede vê "Pedido enviado! A loja responde no contato que você informou." — e não recebe cópia por e-mail (não pedido). A dona recebe o resumo, e o "responder" do e-mail vai direto a quem pediu.
+
+**limiteDoContato — limitePorBaldes, CGNAT** — Três baldes no `tentativas_acesso`, em 15 minutos: IP + loja + espaço (5), IP sozinho (40) e loja de qualquer IP (30). Toda requisição conta. Com o banco fora, segue sem limite.
+  · `src/lojas/routes.js`, `src/lib/limite-tentativas.js` (`limitePorBaldes`, `decidir` com `max`) · papéis: visitante
+  · **cliente sabe:** "muitos envios — espere N minuto(s) e tente de novo" (429). O balde da loja é o preço contra spam distribuído: 30 pedidos reais numa loja em 15 minutos barram o 31º.
+
+**registrarAvaliacao / moderarAvaliacao / avaliacoesParaModeracao** — Qualquer visitante avalia um espaço publicado; a avaliação entra `pendente`. O mesmo nome no mesmo espaço em 24 h dá 409. Só a aprovada aparece e entra na média (`recalcularNota`, na mesma transação). O limitador é o padrão por IP.
+  · `src/lojas/repository.js` · rotas: `POST /marketplace/api/lojas/:slug/espacos/:espaco/avaliacoes`, `GET /admin/lojas/avaliacoes`, `POST /admin/lojas/avaliacoes/:id/moderacao` · papéis: visitante, admin
+  · ← `espaco.page.js`; `renderLojasAvaliacoes`
+  · **cliente sabe:** "Obrigado! Sua avaliação aparece aqui depois de revisada." **Não exige prova de contratação**: o filtro é a moderação.
+
+**sitemapDoSite — /sitemap.xml** — Com a chave ligada, devolve o `public/sitemap.xml` da Core com `/marketplace` e `/loja/<slug>` de cada loja visível com espaço publicado (`lojasDoSitemap`). Desligada, ou com o banco fora, sai o arquivo estático sem mudança. Montado em `src/server.js` antes do `express.static`.
+  · `src/lojas/routes.js`, `src/server.js` · rotas: `GET /sitemap.xml` · papéis: robôs de busca
+  · **cliente sabe:** Indireto: as lojas aparecem na busca. Loja anonimizada ou fora da vitrine sai do sitemap na próxima leitura.
+
+### E-mails (fila `email_outbox`)
+
+**avisar* — enfileirar depois do commit** — `avisarCandidatura`, `avisarAprovada`, `avisarRecusada`, `avisarLead`, `avisarEspacoNaFila` (chave pelo `enviado_em`: chamar de novo não duplica), `avisarEspacoRevisado`, `avisarPerfilPendente` e `avisarPerfilRevisado`. Usam `enfileirarSemFalhar`, que nunca lança: e-mail não desfaz aprovação nem pedido. O destino da dona é o e-mail da CONTA, com `anunciante_id` = a conta; o do Admin é `remetenteInterno()` (`MOSTRAI_EMAIL_CONTATO`).
+  · `src/lojas/emails.js` · papéis: sistema
+  · ← `candidatarLoja`, `aprovarLoja`, `recusarCandidatura`, `registrarContato`, `criarEspaco`, `atualizarEspaco`, `gravarImagem`, `criarFormato`/`atualizarFormato`/`removerFormato`, `revisarEspaco`, `atualizarLoja`, `revisarPerfil`
+  · **cliente sabe:** Ver os modelos abaixo.
+
+**MODELOS do Marketplace — o texto sai do banco na hora do envio** — `enviarCandidaturaInterna`, `enviarEspacoPendenteInterno` (diz se é espaço novo ou mudança crítica, com os campos), `enviarPerfilPendenteInterno`, `enviarLojaAprovada` (taxa × contrato), `enviarLojaRecusada`, `enviarEspacoRevisado`, `enviarPerfilRevisado`, `enviarLead` (com `replyTo` de quem pediu), `enviarContratoVencendo` e `enviarForaDaVitrine`. A fila guarda só ids. Descarta, em vez de mandar, quando a loja foi anonimizada, a conta excluída, o lead apagado ou já existe revisão mais nova. Registrados em `src/email/outbox.js` (`...require('../lojas/emails').MODELOS`); o layout é `email.mensagem` e o envio é `email.enviar`.
+  · `src/lojas/emails.js`, `src/email/outbox.js`, `src/financeiro/email.js` · papéis: sistema
+  · **cliente sabe:** A dona sabe de cada decisão com o motivo, de cada lead e do contrato. O Admin sabe o que tem para revisar. **Buraco:** se o envio de e-mail ficar fora e a revisão acontecer antes de a fila voltar, o aviso velho é descartado, e a dona só vê a decisão nova.
+
+### Retenção e LGPD
+
+**rodarRetencao / iniciarRetencao — a volta de hora em hora** — Roda nesta ordem:
+  1. `anonimizarLojasDeContasExcluidas` (rede de segurança);
+  2. `expurgarContatosAntigos` (pedidos com 12 meses);
+  3. `anonimizarCandidaturasRecusadas` (6 meses);
+  4. `expurgarAvaliacoesRecusadas` (6 meses);
+  5. `expurgarFiscalVencido` (5 anos);
+  6. `verificarContratos` (e-mails).
+  · `src/lojas/repository.js` · papéis: sistema
+  · ← `src/server.js` (`iniciarRetencao`)
+  · **cliente sabe:** "Pedidos com mais de 12 meses são apagados automaticamente (LGPD)" no painel; os prazos estão na Política §5.
+
+**anonimizarLojaDaConta(contaId) — exclusão da conta (decisão do dono, 01/12/2026)** — Numa transação, **na hora**:
+  - apaga leads, avaliações, formatos e espaços;
+  - cancela o contrato em curso;
+  - a loja vira "Loja removida" (`removida-<id>`, `encerrada`), sem e-mail, telefone, descrição, logo, cor, cidade/UF nem pedido de perfil;
+  - apaga os e-mails `loja_*` ainda na fila;
+  - registra o evento `loja_anonimizada`, só com contagens.
+  Fora da transação, a logo, as fotos e a logo em revisão saem do bucket. Se houve contrato, razão social e CPF/CNPJ ficam até `fiscal_ate` (hoje + 5 anos); sem contrato, saem já.
+  · `src/lojas/repository.js` · papéis: titular, sistema
+  · ← `POST /anunciantes/me/excluir` (`src/anunciantes/routes.js`, com try/catch: falha não desfaz a exclusão) e `anonimizarLojasDeContasExcluidas`
+  · **cliente sabe:** A Política §5 diz o que sai na hora e o que fica 5 anos. **Não volta** com a recuperação da conta nos 60 dias, e a tela de exclusão não avisa disso especificamente.
+
+**expurgarFiscalVencido(agora)** — Depois de `fiscal_ate`, razão social e documento saem (`fiscal_expurgado_em`). Contratos e pagamentos (imutáveis) ficam como registro contábil, sem ninguém identificável pela loja. O nome e o documento da CONTA seguem a regra da Core.
+  · `src/lojas/repository.js` · papéis: sistema
+  · **cliente sabe:** Política §5 ("depois disso, a razão social e o CPF/CNPJ são apagados automaticamente").
+
+**exportarConta — a loja no arquivo do titular** — A exportação da conta traz `loja_no_marketplace`, `assinaturas_da_loja` (sem `criado_por`), `espacos_da_loja` (sem `aprovado_por`) e `formatos_dos_espacos`. Pedidos e avaliações de terceiros ficam de fora.
+  · `src/titular/repository.js` · rotas: `GET /titular/meus-dados` (perfil → "Seus dados e seus direitos") · papéis: dona
+  · **cliente sabe:** A Política §6 diz que o arquivo traz a loja e os espaços, não os dados de terceiros.
+
+### Fios soltos desta superfície
+
+- **Termos §7** não falam da curadoria do perfil nem da anonimização da loja na exclusão; a Política fala (`docs/marketplace/README.md`, item 8).
+- **Bloqueio do espaço** sem e-mail à dona: ela só vê o motivo no painel.
+- **Quem pede orçamento** não recebe confirmação por e-mail.
+- **Plano de loja** cobrado à mão (sem San Checkout); **taxa por venda** sem venda até a V2.
+- **Avaliação** sem prova de contratação: o filtro é só a moderação.
+- **Loja anonimizada** não volta com a recuperação da conta, e a tela de exclusão não avisa.

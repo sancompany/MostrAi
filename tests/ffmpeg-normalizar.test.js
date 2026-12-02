@@ -9,8 +9,8 @@ const path = require('node:path');
 // de saída ficou mais rápido (preset veryfast, teto de 30 fps, fundo do
 // horizontal desfocado em baixa resolução) e NÃO pode ter mudado o que a TV
 // recebe — H.264 Main, 1080x1920, yuv420p, no máximo 30 fps. O Storage é
-// falso (guarda os bytes aqui). Sem FFmpeg na máquina (o CI não instala), o
-// teste é pulado — a regra fica conferida em quem roda local.
+// falso (guarda os bytes aqui). Sem FFmpeg na máquina, o teste é pulado (o
+// CI instala o FFmpeg desde 01/12/2026 — .github/workflows/ci.yml).
 
 let temFfmpeg = true;
 try {

@@ -249,12 +249,38 @@
   }
 
   // ------------------------------------------------------------ perfil
+  // Curadoria do perfil (migration 127): na loja aprovada, nome, logo,
+  // telefone e e-mail passam pela revisão da Mostraí. O formulário mostra o
+  // que a dona pediu (senão salvar a descrição desfazia o pedido) e o aviso
+  // diz o que está em revisão — ou o motivo da recusa.
+  const ROTULOS_REVISAO = { nome: 'nome', logo_url: 'logo', telefone: 'telefone', email: 'e-mail' };
+  function desenharRevisaoDoPerfil(l) {
+    const aviso = $('avisoPerfilRevisao');
+    const pendente = l.alteracao_pendente || null;
+    const curada = l.status === 'ativa' || l.status === 'suspensa';
+    if (pendente) {
+      const campos = Object.keys(pendente).map((c) => ROTULOS_REVISAO[c] || c);
+      aviso.className = 'loja-perfil-revisao loja-perfil-revisao-pendente';
+      aviso.innerHTML = `<b>Em revisão pela Mostraí:</b> ${esc(campos.join(', '))}. Enquanto isso, a vitrine mostra os dados aprovados.`;
+    } else if (l.alteracao_motivo) {
+      aviso.className = 'loja-perfil-revisao loja-perfil-revisao-recusada';
+      aviso.innerHTML = `<b>A Mostraí não aprovou a última alteração do perfil.</b> Motivo: ${esc(l.alteracao_motivo)}`;
+    } else if (curada) {
+      aviso.className = 'loja-perfil-revisao';
+      aviso.textContent =
+        'Nome, logo, telefone e e-mail passam por uma revisão rápida da Mostraí antes de aparecer na vitrine.';
+    }
+    aviso.hidden = !(pendente || l.alteracao_motivo || curada);
+  }
+
   function desenharPerfil(l) {
     const f = $('formLojaPerfil');
-    f.nome.value = l.nome || '';
+    const pedido = l.alteracao_pendente || {};
+    const valor = (campo) => (campo in pedido ? pedido[campo] : l[campo]);
+    f.nome.value = valor('nome') || '';
     f.descricao.value = l.descricao || '';
-    f.email.value = l.email || '';
-    f.telefone.value = l.telefone || '';
+    f.email.value = valor('email') || '';
+    f.telefone.value = valor('telefone') || '';
     f.cidade.value = l.cidade || '';
     f.uf.value = l.uf || '';
     f.razao_social.value = l.razao_social || '';
@@ -266,10 +292,12 @@
     $('avisoCadastro').textContent = livre
       ? 'Depois que a Mostraí ativar a loja, razão social e documento só mudam pela Mostraí.'
       : 'Conferidos pela Mostraí. Para mudar, fale com a gente.';
-    $('logoAtual').innerHTML = l.logo_url
-      ? `<img src="${esc(l.logo_url)}" alt="Logo atual">`
+    const logo = valor('logo_url');
+    $('logoAtual').innerHTML = logo
+      ? `<img src="${esc(logo)}" alt="${'logo_url' in pedido ? 'Logo enviado, em revisão' : 'Logo atual'}">`
       : `<span>${esc((l.nome || '?').trim().charAt(0).toUpperCase())}</span>`;
     V.aplicarCor(l.cor_primaria);
+    desenharRevisaoDoPerfil(l);
   }
 
   async function carregar() {
@@ -636,8 +664,10 @@
     msg.textContent = 'Salvando...';
     msg.className = 'form-msg';
     try {
-      await api('/conta/loja', { method: 'PATCH', body: JSON.stringify(dados) });
-      msg.textContent = 'Perfil salvo.';
+      const r = await api('/conta/loja', { method: 'PATCH', body: JSON.stringify(dados) });
+      msg.textContent = r?.alteracao_pendente
+        ? 'Perfil salvo. Nome, logo e contato vão para a revisão da Mostraí antes de aparecer na vitrine.'
+        : 'Perfil salvo.';
       msg.className = 'form-msg ok';
       await carregar();
     } catch (err) {
@@ -658,8 +688,10 @@
     msg.textContent = 'Enviando o logo...';
     msg.className = 'form-msg';
     try {
-      await api('/conta/loja/logo', { method: 'POST', body: corpo });
-      msg.textContent = 'Logo atualizado.';
+      const r = await api('/conta/loja/logo', { method: 'POST', body: corpo });
+      msg.textContent = r?.em_revisao
+        ? 'Logo enviado para a revisão da Mostraí — a vitrine mostra o logo atual até a aprovação.'
+        : 'Logo atualizado.';
       msg.className = 'form-msg ok';
       await carregar();
     } catch (err) {
