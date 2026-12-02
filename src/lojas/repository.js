@@ -1,5 +1,6 @@
 const pool = require('../db/pool');
 const { hojeComercial, somarDias, diaTexto } = require('../lib/vigencia');
+const avisos = require('./emails');
 
 // Marketplace de Lojas — Etapa 3 (migration 123). Lojas, planos e assinaturas
 // da loja (receita própria da Mostraí), catálogo da vitrine e contato.
@@ -62,10 +63,15 @@ function texto(valor, campo, { min = 0, max = 200, obrigatorio = false } = {}) {
 
 const soDigitos = (v) => (v === undefined || v === null ? null : String(v).replace(/\D/g, '') || null);
 
+// CPF ou CNPJ com o dígito verificador conferido (src/br/documento.js — o
+// mesmo validador do cadastro da conta; aceita o CNPJ alfanumérico de
+// julho/2026). Antes só o tamanho era conferido e qualquer sequência passava.
 function documento(v) {
-  const d = soDigitos(v);
-  if (d && d.length !== 11 && d.length !== 14) throw new ErroLoja('documento: CPF (11 dígitos) ou CNPJ (14)');
-  return d;
+  if (v === undefined || v === null || String(v).trim() === '') return null;
+  const { limpar, validarCpfOuCnpj } = require('../br/documento');
+  const erro = validarCpfOuCnpj(v);
+  if (erro) throw new ErroLoja(erro);
+  return limpar(v);
 }
 
 function telefone(v) {
@@ -311,32 +317,155 @@ async function criarLoja(dados, autor) {
   });
 }
 
+// Curadoria do perfil público (migration 127, pedido do dono de 01/12/2026):
+// numa loja já aprovada, o que identifica a loja para quem compra — nome
+// fantasia, logo, telefone e e-mail públicos — muda só depois da revisão do
+// Admin. O resto (descrição, cidade, cor) a dona muda direto, como antes.
+const CAMPOS_PERFIL_CURADOS = ['nome', 'telefone', 'email'];
+const STATUS_COM_CURADORIA = ['ativa', 'suspensa'];
+
+// Junta a alteração nova à que já estava na fila: o campo que voltou ao valor
+// da vitrine sai do pedido. Devolve null quando não sobra nada.
+function juntarAlteracao(loja, pedido) {
+  const pendente = { ...(loja.alteracao_pendente || {}) };
+  for (const [campo, valor] of Object.entries(pedido)) {
+    const atual = campo === 'logo_url' ? loja.logo_url : loja[campo];
+    if ((valor ?? null) === (atual ?? null)) delete pendente[campo];
+    else pendente[campo] = valor ?? null;
+  }
+  return Object.keys(pendente).length ? pendente : null;
+}
+
+async function gravarAlteracaoPendente(db, loja, pendente, autor) {
+  const { rows } = await db.query(
+    `UPDATE lojas SET alteracao_pendente = $2::jsonb,
+            alteracao_enviada_em = CASE WHEN $2::jsonb IS NULL THEN NULL ELSE now() END,
+            alteracao_motivo = NULL, atualizado_em = now()
+      WHERE id = $1 RETURNING *`,
+    [loja.id, pendente === null ? null : JSON.stringify(pendente)],
+  );
+  if (pendente) {
+    await registrarEvento(db, loja.id, 'perfil_enviado_para_revisao', { campos: Object.keys(pendente) }, autor);
+  }
+  return rows[0];
+}
+
 async function atualizarLoja(id, dados, autor, { soVitrine = false } = {}) {
   const l = lerLoja(dados, true);
-  return emTransacao(async (db) => {
+  let paraRevisao = null;
+  const r = await emTransacao(async (db) => {
     // A dona edita o perfil e o contato. Razão social e documento ela só
     // preenche enquanto a loja está em rascunho: depois de o Admin ativar,
     // o cadastro conferido só muda pelo Admin. O endereço (/loja/<slug>)
     // nunca muda por aqui — link já divulgado quebraria.
+    const curados = {};
+    let atual = null;
     if (soVitrine) {
-      const { rows: atual } = await db.query('SELECT status FROM lojas WHERE id = $1 FOR UPDATE', [id]);
-      if (!atual[0]) throw new ErroLoja('loja não encontrada', 404);
-      if (atual[0].status !== 'rascunho') {
+      const { rows } = await db.query('SELECT * FROM lojas WHERE id = $1 FOR UPDATE', [id]);
+      atual = rows[0];
+      if (!atual) throw new ErroLoja('loja não encontrada', 404);
+      if (atual.status !== 'rascunho') {
         delete l.razao_social;
         delete l.documento;
       }
+      if (STATUS_COM_CURADORIA.includes(atual.status)) {
+        for (const c of CAMPOS_PERFIL_CURADOS) {
+          if (c in l) {
+            curados[c] = l[c];
+            delete l[c];
+          }
+        }
+      }
     }
     const campos = Object.keys(l);
-    if (!campos.length) throw new ErroLoja('nada para alterar');
-    const { rows } = await db.query(
-      `UPDATE lojas SET ${campos.map((c, i) => `${c} = $${i + 2}`).join(', ')}, atualizado_em = now()
-        WHERE id = $1 RETURNING *`,
-      [id, ...campos.map((c) => l[c])],
-    );
-    if (!rows[0]) throw new ErroLoja('loja não encontrada', 404);
-    await registrarEvento(db, id, soVitrine ? 'vitrine_editada' : 'cadastro_editado', { campos }, autor);
-    return rows[0];
+    if (!campos.length && !Object.keys(curados).length) throw new ErroLoja('nada para alterar');
+    let loja = atual;
+    if (campos.length) {
+      const { rows } = await db.query(
+        `UPDATE lojas SET ${campos.map((c, i) => `${c} = $${i + 2}`).join(', ')}, atualizado_em = now()
+          WHERE id = $1 RETURNING *`,
+        [id, ...campos.map((c) => l[c])],
+      );
+      if (!rows[0]) throw new ErroLoja('loja não encontrada', 404);
+      loja = rows[0];
+      await registrarEvento(db, id, soVitrine ? 'vitrine_editada' : 'cadastro_editado', { campos }, autor);
+    }
+    if (Object.keys(curados).length) {
+      const pendente = juntarAlteracao(loja, curados);
+      const antes = JSON.stringify(loja.alteracao_pendente ?? null);
+      if (JSON.stringify(pendente) !== antes) {
+        loja = await gravarAlteracaoPendente(db, loja, pendente, autor);
+        if (pendente) paraRevisao = loja;
+      }
+    }
+    return { ...loja, revisao_exigida: Boolean(loja.alteracao_pendente) };
   });
+  if (paraRevisao) await avisos.avisarPerfilPendente(paraRevisao);
+  return r;
+}
+
+// A fila do Admin: lojas com alteração de perfil esperando revisão, com o que
+// está na vitrine e o que a dona pediu, lado a lado.
+async function perfisPendentes() {
+  const { rows } = await pool.query(
+    `SELECT id, slug, nome, telefone, email, logo_url, status, alteracao_pendente, alteracao_enviada_em
+       FROM lojas WHERE alteracao_pendente IS NOT NULL AND anonimizada_em IS NULL
+      ORDER BY alteracao_enviada_em, id LIMIT 300`,
+  );
+  return rows;
+}
+
+// Aprovar aplica a alteração (a logo nova vira a pública e a antiga sai do
+// bucket); recusar descarta, com motivo (a logo enviada sai do bucket).
+async function revisarPerfil(lojaId, { acao, motivo }, autor) {
+  if (!['aprovar', 'recusar'].includes(acao)) throw new ErroLoja('ação: aprovar ou recusar');
+  const m = acao === 'recusar' ? texto(motivo, 'motivo', { min: 3, max: 500, obrigatorio: true }) : null;
+  const apagar = [];
+  const loja = await emTransacao(async (db) => {
+    const { rows } = await db.query('SELECT * FROM lojas WHERE id = $1 FOR UPDATE', [lojaId]);
+    const atual = rows[0];
+    if (!atual) throw new ErroLoja('loja não encontrada', 404);
+    if (!atual.alteracao_pendente) throw new ErroLoja('a loja não tem alteração de perfil para revisar', 409);
+    const pedido = atual.alteracao_pendente;
+    const campos = Object.keys(pedido).filter((c) => [...CAMPOS_PERFIL_CURADOS, 'logo_url'].includes(c));
+    if (acao === 'aprovar') {
+      if (campos.length) {
+        await db
+          .query(`UPDATE lojas SET ${campos.map((c, i) => `${c} = $${i + 2}`).join(', ')} WHERE id = $1`, [
+            lojaId,
+            ...campos.map((c) => pedido[c]),
+          ])
+          .catch((err) => {
+            if (err.code === '23514') throw new ErroLoja('a alteração pedida não é válida');
+            throw err;
+          });
+      }
+      if ('logo_url' in pedido && atual.logo_url) apagar.push(atual.logo_url);
+    } else if (pedido.logo_url) {
+      apagar.push(pedido.logo_url);
+    }
+    const { rows: nova } = await db.query(
+      `UPDATE lojas SET alteracao_pendente = NULL, alteracao_enviada_em = NULL, alteracao_revisada_em = now(),
+              alteracao_motivo = $2, atualizado_em = now()
+        WHERE id = $1 RETURNING *`,
+      [lojaId, m],
+    );
+    await registrarEvento(
+      db,
+      lojaId,
+      acao === 'aprovar' ? 'perfil_aprovado' : 'perfil_recusado',
+      { campos: Object.keys(pedido), motivo: m },
+      autor,
+    );
+    return nova[0];
+  });
+  // O storage não participa da transação: apaga depois, e só o que é desta
+  // loja e não está mais em uso.
+  for (const url of apagar) {
+    if (url !== loja.logo_url) await removerImagemDaLoja(lojaId, url);
+  }
+  await avisos.avisarPerfilRevisado(loja);
+  return loja;
 }
 
 // O que o Admin muda à mão pelo botão de status. Ativar uma loja em rascunho
@@ -779,6 +908,7 @@ async function criarEspaco(lojaId, dados, autor) {
       [lojaId, s, status, ...colunas.map((c) => e[c])],
     );
     await registrarEvento(pool, lojaId, 'espaco_criado', { espaco_id: rows[0].id, slug: s, status }, autor);
+    if (enviar) await avisos.avisarEspacoNaFila(rows[0].id);
     return rows[0];
   } catch (err) {
     if (unicoViolado(err)) throw new ErroLoja('a loja já tem um espaço com esse endereço', 409);
@@ -801,7 +931,7 @@ async function atualizarEspaco(lojaId, espacoId, dados, autor) {
     throw new ErroLoja(`status: ${STATUS_DA_DONA.join(', ')}`);
   }
   if (!Object.keys(e).length && pedido === undefined) throw new ErroLoja('nada para alterar');
-  return emTransacao(async (db) => {
+  const r = await emTransacao(async (db) => {
     const { rows: linhas } = await db.query('SELECT * FROM lojas_espacos WHERE id = $1 AND loja_id = $2 FOR UPDATE', [
       espacoId,
       lojaId,
@@ -875,6 +1005,9 @@ async function atualizarEspaco(lojaId, espacoId, dados, autor) {
     }
     return { ...rows[0], revisao_exigida: revisaoExigida };
   });
+  // Envio, reenvio ou edição crítica que devolveu o espaço à fila: o Admin sabe.
+  await avisos.avisarEspacoNaFila(espacoId);
+  return r;
 }
 
 // Mudança crítica feita fora de atualizarEspaco (foto nova, formato criado,
@@ -900,7 +1033,7 @@ async function revisarEspaco(espacoId, { acao, motivo }, autor) {
   if (!['aprovar', 'ajuste'].includes(acao)) throw new ErroLoja('ação: aprovar ou ajuste');
   const m = acao === 'ajuste' ? texto(motivo, 'motivo', { min: 3, max: 500, obrigatorio: true }) : null;
   const quem = String(autor?.operador || 'admin').slice(0, 200);
-  return emTransacao(async (db) => {
+  const revisado = await emTransacao(async (db) => {
     const { rows: atual } = await db.query('SELECT * FROM lojas_espacos WHERE id = $1 FOR UPDATE', [espacoId]);
     if (!atual[0]) throw new ErroLoja('espaço não encontrado', 404);
     if (atual[0].status !== 'pendente_aprovacao') throw new ErroLoja('o espaço não está na fila de aprovação', 409);
@@ -926,6 +1059,8 @@ async function revisarEspaco(espacoId, { acao, motivo }, autor) {
     );
     return rows[0];
   });
+  await avisos.avisarEspacoRevisado(revisado);
+  return revisado;
 }
 
 // A fila do Admin: o espaço inteiro para revisar (fotos, localização,
@@ -994,7 +1129,37 @@ async function espacosParaModeracao(agora = new Date()) {
 // Imagem da loja (logo) e do espaço (foto): sempre enviada ao Storage da
 // Mostraí — a CSP do site só mostra imagem de lá (src/server.js, img-src).
 // Tipo pelos primeiros bytes, nunca pelo nome (src/lib/imagem.js).
-async function gravarImagem(alvo, ids, buffer) {
+//
+// Desde 01/12/2026 (auditoria do Marketplace) a imagem é RECODIFICADA antes
+// de subir (src/lib/ffmpeg.js, prepararImagemWeb): sai sem EXIF/GPS/aparelho,
+// na orientação certa e no tamanho da página — foto até 1600 px (JPEG), logo
+// até 512 px (PNG se veio PNG/WebP, para manter a transparência; JPEG se veio
+// JPEG). O arquivo anterior que não for mais usado sai do bucket.
+//
+// Logo nova de loja já aprovada, enviada pela dona, não vai direto para a
+// vitrine: sobe com nome próprio (`loja-<id>-logo-<versão>`) e espera a
+// revisão do Admin junto do resto do perfil (revisarPerfil).
+const IMAGEM_WEB = {
+  logo: { ladoMaximo: 512 },
+  espaco: { ladoMaximo: 1600, saida: 'jpeg' },
+};
+// Só o que a Mostraí grava para uma loja é apagado — nunca um caminho qualquer.
+const CAMINHO_DA_IMAGEM = /^lojas\/loja-(\d+)-(?:logo|espaco-\d+)(?:-\d+)?\.(?:jpg|png|webp)$/;
+
+function caminhoDaImagem(url) {
+  const semQuery = String(url || '').split('?')[0];
+  const arquivo = /(loja-\d+-[a-z0-9-]+\.(?:jpg|png|webp))$/.exec(semQuery)?.[1];
+  return arquivo ? `lojas/${arquivo}` : null;
+}
+
+async function removerImagemDaLoja(lojaId, url) {
+  const caminho = caminhoDaImagem(url);
+  const m = caminho && CAMINHO_DA_IMAGEM.exec(caminho);
+  if (!m || Number(m[1]) !== Number(lojaId)) return false;
+  return require('../lib/ffmpeg').removerDoStorage(caminho);
+}
+
+async function gravarImagem(alvo, ids, buffer, { daDona = false } = {}) {
   const { tipoDaImagem, EXTENSAO } = require('../lib/imagem');
   const tipo = tipoDaImagem(buffer);
   if (!tipo) throw new ErroLoja('envie uma imagem (JPG, PNG ou WebP)');
@@ -1002,20 +1167,52 @@ async function gravarImagem(alvo, ids, buffer) {
   // órfão no Storage.
   const { rows: existe } =
     alvo === 'logo'
-      ? await pool.query('SELECT 1 FROM lojas WHERE id = $1', [ids.lojaId])
-      : await pool.query('SELECT 1 FROM lojas_espacos WHERE id = $1 AND loja_id = $2', [ids.espacoId, ids.lojaId]);
+      ? await pool.query('SELECT id, status, logo_url, alteracao_pendente FROM lojas WHERE id = $1', [ids.lojaId])
+      : await pool.query('SELECT id, foto_url FROM lojas_espacos WHERE id = $1 AND loja_id = $2', [
+          ids.espacoId,
+          ids.lojaId,
+        ]);
   if (!existe[0]) throw new ErroLoja(alvo === 'logo' ? 'loja não encontrada' : 'espaço não encontrado', 404);
+  const ffmpeg = require('../lib/ffmpeg');
+  const config = IMAGEM_WEB[alvo];
+  const saida = config.saida || (tipo === 'image/jpeg' ? 'jpeg' : 'png');
+  let pronta;
+  try {
+    pronta = await ffmpeg.prepararImagemWeb(buffer, { ladoMaximo: config.ladoMaximo, saida });
+  } catch (err) {
+    if (err.status === 400) throw new ErroLoja(err.message);
+    if (err.status === 503) throw new ErroLoja(err.message, 503);
+    throw err;
+  }
+  const ext = EXTENSAO[pronta.contentType];
+  const emRevisao = alvo === 'logo' && daDona && STATUS_COM_CURADORIA.includes(existe[0].status);
   const caminho =
-    alvo === 'logo'
-      ? `lojas/loja-${ids.lojaId}-logo.${EXTENSAO[tipo]}`
-      : `lojas/loja-${ids.lojaId}-espaco-${ids.espacoId}.${EXTENSAO[tipo]}`;
+    alvo === 'espaco'
+      ? `lojas/loja-${ids.lojaId}-espaco-${ids.espacoId}.${ext}`
+      : emRevisao
+        ? `lojas/loja-${ids.lojaId}-logo-${Date.now()}.${ext}`
+        : `lojas/loja-${ids.lojaId}-logo.${ext}`;
   let url;
   try {
-    url = await require('../lib/ffmpeg').subirParaStorage(buffer, caminho, tipo);
+    url = await ffmpeg.subirParaStorage(pronta.buffer, caminho, pronta.contentType);
   } catch {
     throw new ErroLoja('falha ao salvar a imagem', 502);
   }
   const final = `${url}?v=${Date.now()}`;
+  const anterior = alvo === 'logo' ? existe[0].logo_url : existe[0].foto_url;
+
+  if (emRevisao) {
+    // A logo pública continua a aprovada; a nova entra no pedido de revisão.
+    const pendenteAntes = existe[0].alteracao_pendente?.logo_url || null;
+    const loja = await emTransacao(async (db) => {
+      const { rows } = await db.query('SELECT * FROM lojas WHERE id = $1 FOR UPDATE', [ids.lojaId]);
+      return gravarAlteracaoPendente(db, rows[0], juntarAlteracao(rows[0], { logo_url: final }), ids.autor);
+    });
+    if (pendenteAntes) await removerImagemDaLoja(ids.lojaId, pendenteAntes);
+    await avisos.avisarPerfilPendente(loja);
+    return { url: final, revisao_exigida: true, em_revisao: true };
+  }
+
   const { rows } =
     alvo === 'logo'
       ? await pool.query('UPDATE lojas SET logo_url = $2, atualizado_em = now() WHERE id = $1 RETURNING id', [
@@ -1027,9 +1224,13 @@ async function gravarImagem(alvo, ids, buffer) {
           [ids.espacoId, ids.lojaId, final],
         );
   if (!rows[0]) throw new ErroLoja(alvo === 'logo' ? 'loja não encontrada' : 'espaço não encontrado', 404);
+  // Trocou de arquivo (outra extensão): o antigo sai do bucket. Mesmo caminho
+  // = o upload já sobrescreveu.
+  if (anterior && caminhoDaImagem(anterior) !== caminho) await removerImagemDaLoja(ids.lojaId, anterior);
   // Foto nova num espaço aprovado: nova aprovação (o que está na vitrine foi o aprovado).
   const revisao =
     alvo === 'espaco' ? await invalidarAprovacao(pool, ids.lojaId, ids.espacoId, 'foto', ids.autor) : false;
+  if (revisao) await avisos.avisarEspacoNaFila(ids.espacoId);
   return { url: final, revisao_exigida: revisao };
 }
 
@@ -1098,7 +1299,7 @@ async function formatosDosEspacos(ids, db = pool) {
 
 async function criarFormato(lojaId, espacoId, dados, autor) {
   const f = lerFormato(dados);
-  return emTransacao(async (db) => {
+  const r = await emTransacao(async (db) => {
     const { rows: e } = await db.query('SELECT id FROM lojas_espacos WHERE id = $1 AND loja_id = $2 FOR UPDATE', [
       espacoId,
       lojaId,
@@ -1118,17 +1319,21 @@ async function criarFormato(lojaId, espacoId, dados, autor) {
     const revisao = await invalidarAprovacao(db, lojaId, espacoId, 'formatos', autor);
     return { ...formatoPublico(rows[0]), revisao_exigida: revisao };
   });
+  if (r.revisao_exigida) await avisos.avisarEspacoNaFila(espacoId);
+  return r;
 }
 
 // Edição: o que não vier fica como está (o formato inteiro é conferido de novo).
 async function atualizarFormato(lojaId, formatoId, dados, autor) {
-  return emTransacao(async (db) => {
+  let espacoId = null;
+  const r = await emTransacao(async (db) => {
     const { rows: atual } = await db.query(
       `SELECT f.* FROM lojas_espacos_formatos f JOIN lojas_espacos e ON e.id = f.espaco_id
         WHERE f.id = $1 AND e.loja_id = $2 FOR UPDATE OF f`,
       [formatoId, lojaId],
     );
     if (!atual[0]) throw new ErroLoja('formato não encontrado', 404);
+    espacoId = atual[0].espaco_id;
     const f = lerFormato({ ...atual[0], ...dados });
     const mudou = COLUNAS_FORMATO.some((c) =>
       c === 'preco' ? !mesmoValor('preco', f[c], atual[0][c]) : (f[c] ?? null) !== (atual[0][c] ?? null),
@@ -1143,18 +1348,22 @@ async function atualizarFormato(lojaId, formatoId, dados, autor) {
     const revisao = mudou ? await invalidarAprovacao(db, lojaId, atual[0].espaco_id, 'formatos', autor) : false;
     return { ...formatoPublico(rows[0]), revisao_exigida: revisao };
   });
+  if (r.revisao_exigida) await avisos.avisarEspacoNaFila(espacoId);
+  return r;
 }
 
 // Formato é oferta, não histórico: sai de verdade. O pedido que já o citou
 // guarda o nome (lojas_contatos.formato_nome) e perde só o vínculo.
 async function removerFormato(lojaId, formatoId, autor) {
-  return emTransacao(async (db) => {
+  let espacoId = null;
+  const r = await emTransacao(async (db) => {
     const { rows } = await db.query(
       `DELETE FROM lojas_espacos_formatos f USING lojas_espacos e
         WHERE f.id = $1 AND e.id = f.espaco_id AND e.loja_id = $2 RETURNING f.id, f.espaco_id`,
       [formatoId, lojaId],
     );
     if (!rows[0]) throw new ErroLoja('formato não encontrado', 404);
+    espacoId = rows[0].espaco_id;
     await registrarEvento(
       db,
       lojaId,
@@ -1165,6 +1374,8 @@ async function removerFormato(lojaId, formatoId, autor) {
     const revisao = await invalidarAprovacao(db, lojaId, rows[0].espaco_id, 'formatos', autor);
     return { ok: true, revisao_exigida: revisao };
   });
+  if (r.revisao_exigida) await avisos.avisarEspacoNaFila(espacoId);
+  return r;
 }
 
 // ------------------------------------------------------------------ vitrine
@@ -1262,6 +1473,18 @@ async function filtrosDaVitrine(agora = new Date()) {
     pool.query(`SELECT e.tipo, count(*)::int AS total ${base} GROUP BY e.tipo ORDER BY e.tipo`, [hoje]),
   ]);
   return { cidades: cidades.rows, tipos: tipos.rows };
+}
+
+// As lojas na vitrine hoje, para o sitemap (só o endereço público).
+async function lojasDoSitemap(agora = new Date()) {
+  const { rows } = await pool.query(
+    `SELECT l.slug FROM lojas l WHERE ${visivelSql('l', '$1')}
+        AND EXISTS (SELECT 1 FROM lojas_espacos e WHERE e.loja_id = l.id AND e.status = 'publicado'
+                      AND e.bloqueado_admin_em IS NULL)
+      ORDER BY l.slug LIMIT 5000`,
+    [hojeComercial(agora)],
+  );
+  return rows;
 }
 
 async function lojaVisivel(slugLoja, agora, db = pool) {
@@ -1365,6 +1588,8 @@ async function registrarContato(slugLoja, dados, agora = new Date()) {
       formato?.nome ?? null,
     ],
   );
+  // A dona fica sabendo na hora (o lead é relido do banco no envio).
+  await avisos.avisarLead(lojaId, c[0].id);
   return c[0];
 }
 
@@ -1489,7 +1714,7 @@ async function candidatarLoja(contaId, dados) {
   if (!l.telefone) throw new ErroLoja('WhatsApp ou telefone é obrigatório');
   if (!l.cidade) throw new ErroLoja('cidade é obrigatória');
   if (!l.uf) throw new ErroLoja('UF é obrigatória');
-  return emTransacao(async (db) => {
+  const loja = await emTransacao(async (db) => {
     const { rows: conta } = await db.query(
       'SELECT id, excluido_em, suspenso, conta_propria FROM anunciantes WHERE id = $1 FOR UPDATE',
       [contaId],
@@ -1509,6 +1734,8 @@ async function candidatarLoja(contaId, dados) {
     await registrarEvento(db, rows[0].id, 'candidatura_recebida', { modalidade }, { operador: `conta:${contaId}` });
     return rows[0];
   });
+  await avisos.avisarCandidatura(loja.id);
+  return loja;
 }
 
 // O que a conta vê da própria candidatura (a página "Criar minha loja").
@@ -1549,7 +1776,7 @@ async function candidaturaPendente(db, lojaId) {
 //                   até o primeiro pagamento registrado (registrarPagamento).
 // Qualquer falha desfaz tudo.
 async function aprovarLoja(lojaId, dados, autor, agora = new Date()) {
-  return emTransacao(async (db) => {
+  const r = await emTransacao(async (db) => {
     const { rows } = await db.query('SELECT * FROM lojas WHERE id = $1 FOR UPDATE', [lojaId]);
     const loja = rows[0];
     if (!loja) throw new ErroLoja('loja não encontrada', 404);
@@ -1610,26 +1837,32 @@ async function aprovarLoja(lojaId, dados, autor, agora = new Date()) {
     );
     return { loja_id: lojaId, slug: s, modalidade, status, taxa_percentual: percentual, assinatura };
   });
+  await avisos.avisarAprovada(lojaId);
+  return r;
 }
 // Nome antigo (a fila de candidaturas usa o mesmo passo).
 const aprovarCandidatura = aprovarLoja;
 
 async function recusarCandidatura(lojaId, motivo, autor) {
   const m = texto(motivo, 'motivo', { min: 3, max: 300, obrigatorio: true });
-  return emTransacao(async (db) => {
+  const r = await emTransacao(async (db) => {
     await candidaturaPendente(db, lojaId);
     await mudarStatus(lojaId, 'encerrada', m, autor, db);
     await db.query('UPDATE lojas SET recusada_em = now() WHERE id = $1', [lojaId]);
     await registrarEvento(db, lojaId, 'candidatura_recusada', {}, autor);
     return { loja_id: lojaId, status: 'encerrada' };
   });
+  await avisos.avisarRecusada(lojaId);
+  return r;
 }
 
 async function filasDoAdmin() {
   const { rows } = await pool.query(
     `SELECT (SELECT count(*)::int FROM lojas WHERE status = 'rascunho' AND candidatura_em IS NOT NULL) AS lojas_candidaturas,
             (SELECT count(*)::int FROM lojas_espacos WHERE status = 'pendente_aprovacao') AS lojas_espacos_pendentes,
-            (SELECT count(*)::int FROM lojas_espacos_avaliacoes WHERE status = 'pendente') AS lojas_avaliacoes`,
+            (SELECT count(*)::int FROM lojas_espacos_avaliacoes WHERE status = 'pendente') AS lojas_avaliacoes,
+            (SELECT count(*)::int FROM lojas WHERE alteracao_pendente IS NOT NULL AND anonimizada_em IS NULL)
+              AS lojas_perfis_pendentes`,
   );
   return rows[0];
 }
@@ -1722,11 +1955,123 @@ async function expurgarAvaliacoesRecusadas() {
   return rowCount;
 }
 
-async function rodarRetencao() {
+// ------------------------------------------------------------------ LGPD: exclusão da conta
+// Decisão fechada do dono (01/12/2026). Quando a conta dona da loja pede a
+// exclusão, a loja sai NA HORA — não espera os 60 dias da anonimização da
+// conta (src/titular/repository.js), porque o que ela tem é público:
+//   apagado já   — nome fantasia, descrição, telefone e e-mail públicos,
+//                  cidade, cor, logo (do bucket também), os espaços com as
+//                  fotos (do bucket também), formatos, avaliações e os pedidos
+//                  de orçamento recebidos (dado de terceiros que só existia
+//                  para esta loja), e os e-mails da loja ainda na fila;
+//   5 anos       — razão social/nome civil e CPF/CNPJ, com os contratos e
+//                  pagamentos que apontam para a loja (obrigação fiscal), sem
+//                  nada público; depois, expurgados (expurgarFiscalVencido).
+//                  Loja que nunca teve contrato não tem obrigação fiscal: o
+//                  documento sai junto, na hora.
+// O contrato em curso é cancelado (a cobrança da loja é registrada à mão pela
+// Mostraí — não há cobrança automática a desligar). A linha da loja fica: o
+// histórico (lojas_eventos) é imutável e aponta para ela.
+const ANOS_GUARDA_FISCAL = 5;
+const MOTIVO_EXCLUSAO = 'conta excluída pelo titular';
+
+async function anonimizarLojaDaConta(contaId, agora = new Date()) {
+  const imagens = [];
+  const r = await emTransacao(async (db) => {
+    const { rows } = await db.query('SELECT * FROM lojas WHERE conta_id = $1 FOR UPDATE', [contaId]);
+    const loja = rows[0];
+    if (!loja || loja.anonimizada_em) return null;
+    const { rows: espacos } = await db.query('SELECT id, foto_url FROM lojas_espacos WHERE loja_id = $1', [loja.id]);
+    const ids = espacos.map((e) => e.id);
+    imagens.push(loja.logo_url, loja.alteracao_pendente?.logo_url, ...espacos.map((e) => e.foto_url));
+    const contatos = await db.query('DELETE FROM lojas_contatos WHERE loja_id = $1', [loja.id]);
+    const avaliacoes = await db.query('DELETE FROM lojas_espacos_avaliacoes WHERE espaco_id = ANY($1::int[])', [ids]);
+    await db.query('DELETE FROM lojas_espacos_formatos WHERE espaco_id = ANY($1::int[])', [ids]);
+    await db.query('DELETE FROM lojas_espacos WHERE loja_id = $1', [loja.id]);
+    const { rows: canceladas } = await db.query(
+      `UPDATE assinaturas_loja SET status = 'cancelada', cancelada_em = now(), motivo_cancelamento = $2
+        WHERE loja_id = $1 AND status = 'ativa' RETURNING id`,
+      [loja.id, MOTIVO_EXCLUSAO],
+    );
+    const { rows: contrato } = await db.query('SELECT 1 FROM assinaturas_loja WHERE loja_id = $1 LIMIT 1', [loja.id]);
+    const guardaFiscal = Boolean(contrato[0]);
+    const { rows: nova } = await db.query(
+      `UPDATE lojas SET nome = 'Loja removida', slug = 'removida-' || id, email = NULL, telefone = NULL,
+              descricao = '', logo_url = NULL, cor_primaria = NULL, cidade = NULL, uf = NULL,
+              status = 'encerrada', motivo_status = $2,
+              alteracao_pendente = NULL, alteracao_enviada_em = NULL, alteracao_motivo = NULL,
+              razao_social = CASE WHEN $3 THEN razao_social ELSE NULL END,
+              documento = CASE WHEN $3 THEN documento ELSE NULL END,
+              anonimizada_em = now(),
+              fiscal_ate = CASE WHEN $3 THEN ($4::date + make_interval(years => $5))::date ELSE NULL END,
+              fiscal_expurgado_em = CASE WHEN $3 THEN NULL ELSE now() END,
+              atualizado_em = now()
+        WHERE id = $1 RETURNING id, fiscal_ate`,
+      [loja.id, MOTIVO_EXCLUSAO, guardaFiscal, hojeComercial(agora), ANOS_GUARDA_FISCAL],
+    );
+    // Os e-mails da loja que ainda não saíram (aviso de lead, de contrato…).
+    await db.query(
+      `DELETE FROM email_outbox WHERE anunciante_id = $1 AND left(tipo, 5) = 'loja_'
+          AND status IN ('na_fila', 'tentando_de_novo')`,
+      [contaId],
+    );
+    // Sem dado pessoal no histórico (ele é imutável): só contagens e ids.
+    await registrarEvento(
+      db,
+      loja.id,
+      'loja_anonimizada',
+      {
+        de: loja.status,
+        espacos: ids.length,
+        contatos: contatos.rowCount,
+        avaliacoes: avaliacoes.rowCount,
+        assinaturas_canceladas: canceladas.map((a) => a.id),
+        guarda_fiscal_ate: nova[0].fiscal_ate,
+      },
+      { operador: `conta:${contaId}` },
+    );
+    return { loja_id: loja.id, espacos: ids.length, fiscal_ate: nova[0].fiscal_ate };
+  });
+  // Fora da transação: o storage não participa dela (remover de novo é inofensivo).
+  if (r) for (const url of imagens.filter(Boolean)) await removerImagemDaLoja(r.loja_id, url);
+  return r;
+}
+
+// Rede de segurança da rotina de hora em hora: conta excluída cuja loja ainda
+// não foi anonimizada (a chamada na exclusão falhou, ou a conta foi excluída
+// por outro caminho).
+async function anonimizarLojasDeContasExcluidas(agora = new Date()) {
+  const { rows } = await pool.query(
+    `SELECT l.conta_id FROM lojas l JOIN anunciantes a ON a.id = l.conta_id
+      WHERE a.excluido_em IS NOT NULL AND l.anonimizada_em IS NULL LIMIT 100`,
+  );
+  let n = 0;
+  for (const { conta_id: contaId } of rows) if (await anonimizarLojaDaConta(contaId, agora)) n++;
+  return n;
+}
+
+// Fim da guarda fiscal (5 anos): razão social e documento saem. Os contratos e
+// pagamentos ficam como registro contábil da Mostraí, sem ninguém identificável
+// pela loja (a conta já foi anonimizada pela regra dela).
+async function expurgarFiscalVencido(agora = new Date()) {
+  const { rowCount } = await pool.query(
+    `UPDATE lojas SET razao_social = NULL, documento = NULL, fiscal_expurgado_em = now(), atualizado_em = now()
+      WHERE fiscal_ate < $1::date AND fiscal_expurgado_em IS NULL`,
+    [hojeComercial(agora)],
+  );
+  return rowCount;
+}
+
+async function rodarRetencao(agora = new Date()) {
   return {
+    lojas_anonimizadas: await anonimizarLojasDeContasExcluidas(agora),
     contatos: await expurgarContatosAntigos(),
     candidaturas: await anonimizarCandidaturasRecusadas(),
     avaliacoes: await expurgarAvaliacoesRecusadas(),
+    fiscal: await expurgarFiscalVencido(agora),
+    // Não é retenção, mas é a mesma volta de hora em hora: os avisos de
+    // contrato (5 dias antes do fim e a saída da vitrine) — src/lojas/emails.js.
+    contratos: await avisos.verificarContratos(agora),
   };
 }
 
@@ -1739,6 +2084,15 @@ function iniciarRetencao() {
 }
 
 module.exports = {
+  lojasDoSitemap,
+  ANOS_GUARDA_FISCAL,
+  CAMPOS_PERFIL_CURADOS,
+  anonimizarLojaDaConta,
+  anonimizarLojasDeContasExcluidas,
+  expurgarFiscalVencido,
+  perfisPendentes,
+  revisarPerfil,
+  caminhoDaImagem,
   MODALIDADES_LOJA,
   STATUS_ESPACO,
   CAMPOS_CRITICOS,

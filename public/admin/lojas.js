@@ -791,6 +791,86 @@
     );
   };
 
+  // ------------------------------------------------------------------ perfis pendentes
+  // Curadoria do perfil (migration 127): loja aprovada que mudou nome
+  // fantasia, logo ou telefone/e-mail público. Lado a lado o que está na
+  // vitrine e o que a dona pediu; aprovar aplica, recusar devolve com motivo.
+  const ROTULO_PERFIL = {
+    nome: 'Nome fantasia',
+    telefone: 'Telefone público',
+    email: 'E-mail público',
+    logo_url: 'Logo',
+  };
+  window.renderLojasPerfisPendentes = async function renderLojasPerfisPendentes(el) {
+    const lista = await pegar('/admin/lojas/perfis/pendentes');
+    const recarregar = async () => {
+      await window.atualizarFilasLojas?.();
+      return renderLojasPerfisPendentes(el);
+    };
+    if (!lista.length) {
+      el.innerHTML = vazio(
+        'Nenhum perfil esperando revisão',
+        'Quando uma loja aprovada mudar o nome fantasia, a logo ou o contato público, a mudança aparece aqui antes de ir para a vitrine.',
+      );
+      return;
+    }
+    const valor = (campo, v, nome) => {
+      if (campo === 'logo_url') {
+        return v
+          ? `<img class="lojas-perfil-logo" src="${esc(v)}" alt="Logo de ${esc(nome)}">`
+          : '<span class="u-dim">sem logo</span>';
+      }
+      return v ? esc(v) : '<span class="u-dim">(vazio)</span>';
+    };
+    el.innerHTML = `<div class="lojas-candidaturas">${lista
+      .map(
+        (l) => `<article class="card lojas-candidatura">
+          <div class="lojas-candidatura-topo"><h3 class="u-m-0"><a href="#lojas/lojas/${l.id}">${esc(l.nome)}</a></h3>
+            <span class="u-dim">enviado em ${esc(dia(l.alteracao_enviada_em))}</span></div>
+          <table class="lojas-perfil-diff"><thead><tr><th>Campo</th><th>Na vitrine hoje</th><th>Pedido pela loja</th></tr></thead><tbody>
+            ${Object.entries(l.alteracao_pendente || {})
+              .map(
+                ([campo, novo]) =>
+                  `<tr><td>${esc(ROTULO_PERFIL[campo] || campo)}</td><td>${valor(campo, l[campo], l.nome)}</td><td>${valor(campo, novo, l.nome)}</td></tr>`,
+              )
+              .join('')}
+          </tbody></table>
+          <div class="espaco-acoes">
+            <button type="button" class="btn primary mini" data-perfil="${l.id}" data-acao="aprovar">Aprovar — vai para a vitrine</button>
+            <button type="button" class="btn ghost mini" data-perfil="${l.id}" data-acao="recusar">Recusar…</button>
+          </div>
+        </article>`,
+      )
+      .join('')}</div>`;
+    el.querySelectorAll('[data-perfil]').forEach((b) =>
+      b.addEventListener('click', async () => {
+        const lojaId = b.dataset.perfil;
+        if (b.dataset.acao === 'aprovar') {
+          b.disabled = true;
+          try {
+            await enviar(`/admin/lojas/${lojaId}/perfil/revisao`, 'POST', { acao: 'aprovar' });
+            toast('Alteração aprovada — a vitrine já mostra os dados novos.');
+            await recarregar();
+          } catch (err) {
+            b.disabled = false;
+            toast(err.message, 'err');
+          }
+          return;
+        }
+        formularioModal({
+          titulo: 'Recusar alteração do perfil',
+          botao: 'Recusar e avisar a loja',
+          campos: `<div><label for="pfMotivo">Motivo (a loja vê)</label><textarea id="pfMotivo" name="motivo" rows="4" maxlength="500" required placeholder="Ex.: o nome novo não corresponde à empresa cadastrada"></textarea></div>`,
+          aoEnviar: async (dados) => {
+            await enviar(`/admin/lojas/${lojaId}/perfil/revisao`, 'POST', { acao: 'recusar', motivo: dados.motivo });
+            toast('Alteração recusada — a loja vê o motivo no painel.');
+            await recarregar();
+          },
+        });
+      }),
+    );
+  };
+
   // ------------------------------------------------------------------ espaços pendentes
   // Curadoria individual (migration 126): cada espaço enviado pela loja passa
   // por aqui antes da vitrine. O Admin revisa foto, localização, formatos,

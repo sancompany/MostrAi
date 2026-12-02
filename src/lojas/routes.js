@@ -3,7 +3,7 @@ const path = require('node:path');
 const express = require('express');
 const multer = require('multer');
 const { operadorDaRequisicao } = require('../lib/operador');
-const { limiteTentativas } = require('../lib/limite-tentativas');
+const { limiteTentativas, limitePorBaldes } = require('../lib/limite-tentativas');
 const { comSemTransformacao } = require('../lib/html-sem-transformacao');
 const repo = require('./repository');
 
@@ -78,6 +78,12 @@ router.post('/admin/lojas/espacos/:espaco/revisao', async (req, res) =>
   res.json(
     await repo.revisarEspaco(id(req.params.espaco), { acao: req.body?.acao, motivo: req.body?.motivo }, autor(req)),
   ),
+);
+// Curadoria do perfil (migration 127): loja aprovada que mudou nome fantasia,
+// logo ou contato público. Aprovar aplica; recusar descarta, com motivo.
+router.get('/admin/lojas/perfis/pendentes', async (_req, res) => res.json(await repo.perfisPendentes()));
+router.post('/admin/lojas/:id/perfil/revisao', async (req, res) =>
+  res.json(await repo.revisarPerfil(id(req.params.id), { acao: req.body?.acao, motivo: req.body?.motivo }, autor(req))),
 );
 
 // Candidaturas (migrations 125 e 126): a fila do Admin. Aprovar = confirmar o
@@ -212,7 +218,11 @@ router.patch('/conta/loja', dona, async (req, res) =>
   res.json(await repo.atualizarLoja(req.lojaId, req.body || {}, autorDaConta(req), { soVitrine: true })),
 );
 router.post('/conta/loja/logo', dona, receberImagem, async (req, res) =>
-  res.json(await repo.gravarImagem('logo', { lojaId: req.lojaId }, req.file.buffer)),
+  res.json(
+    await repo.gravarImagem('logo', { lojaId: req.lojaId, autor: autorDaConta(req) }, req.file.buffer, {
+      daDona: true,
+    }),
+  ),
 );
 router.post('/conta/loja/espacos', dona, async (req, res) =>
   res.status(201).json(repo.semOperador(await repo.criarEspaco(req.lojaId, req.body || {}, autorDaConta(req)))),
@@ -295,7 +305,34 @@ router.post('/marketplace/api/lojas/:slug/espacos/:espaco/avaliacoes', limiteTen
   const a = await repo.registrarAvaliacao(req.params.slug, req.params.espaco, req.body || {});
   res.status(201).json({ ok: true, id: a.id, status: a.status });
 });
-router.post('/marketplace/api/lojas/:slug/contato', limiteTentativas, async (req, res) => {
+// Pedido de orçamento: limitador por DESTINO além do IP (auditoria de
+// 01/12/2026). O balde único por IP+rota (10 em 15 min para todas as lojas)
+// travava junto quem divide o IP — CGNAT de operadora, rede de shopping.
+// Agora, em 15 minutos:
+//   · mesmo IP para a mesma loja e o mesmo espaço: 5 (o spam de um lugar só);
+//   · mesmo IP, qualquer loja: 40 (cabe uma vizinhança atrás do mesmo IP);
+//   · a mesma loja, de qualquer IP: 30 (a caixa da dona não vira alvo de
+//     spam distribuído).
+// O pedido repetido (mesmo e-mail e mensagem em 10 min) continua recusado
+// no repositório, e o campo isca continua.
+const destinoDoContato = (req) => {
+  const loja = String(req.params.slug || '')
+    .toLowerCase()
+    .slice(0, 60);
+  const espaco = String(req.body?.espaco || '')
+    .toLowerCase()
+    .slice(0, 60);
+  return { loja, espaco };
+};
+const limiteDoContato = limitePorBaldes((req, ip) => {
+  const { loja, espaco } = destinoDoContato(req);
+  return [
+    { chave: `contato:ip-destino:${ip}:${loja}:${espaco}`, max: 5 },
+    { chave: `contato:ip:${ip}`, max: 40 },
+    { chave: `contato:loja:${loja}`, max: 30 },
+  ];
+});
+router.post('/marketplace/api/lojas/:slug/contato', limiteDoContato, async (req, res) => {
   if (robo(req)) return res.status(201).json({ ok: true });
   const c = await repo.registrarContato(req.params.slug, req.body || {});
   res.status(201).json({ ok: true, id: c.id });
@@ -372,4 +409,28 @@ router.use((err, _req, res, next) => {
   return next(err);
 });
 
+// /sitemap.xml do site com o Marketplace dentro (auditoria de 01/12/2026):
+// /marketplace e cada loja NA VITRINE. Montado em src/server.js ANTES dos
+// arquivos estáticos; com o Marketplace desligado passa adiante e quem
+// responde é o public/sitemap.xml de sempre, sem mudança nenhuma. O arquivo
+// estático continua sendo a base (as páginas da Mostraí Core).
+const SITEMAP_BASE = path.join(__dirname, '..', '..', 'public', 'sitemap.xml');
+async function sitemapDoSite(_req, res, next) {
+  if (!ativo()) return next();
+  try {
+    const base = (process.env.SITE_URL || 'https://mostrai.sancocore.com.br').replace(/\/$/, '');
+    const lojas = await repo.lojasDoSitemap();
+    const urls = [`${base}/marketplace`, ...lojas.map((l) => `${base}/loja/${l.slug}`)]
+      .map((u) => `  <url><loc>${escHtml(u)}</loc></url>`)
+      .join('\n');
+    const xml = fs.readFileSync(SITEMAP_BASE, 'utf8').replace('</urlset>', () => `${urls}\n</urlset>`);
+    res.set('Cache-Control', 'public, max-age=3600').type('application/xml').send(xml);
+  } catch (err) {
+    // Banco fora: o sitemap estático de sempre (o Marketplace fica de fora).
+    console.error('sitemap do Marketplace indisponível:', err.message);
+    next();
+  }
+}
+
 module.exports = router;
+module.exports.sitemapDoSite = sitemapDoSite;

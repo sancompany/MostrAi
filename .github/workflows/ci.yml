@@ -35,6 +35,11 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # FFmpeg/ffprobe: a imagem da produção tem (Dockerfile) e a logo/foto do
+      # Marketplace é regravada por ele (sem EXIF/GPS, redimensionada). Sem
+      # isto, os testes que dependem dele são pulados no CI.
+      - name: ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg
       - name: migrations num banco limpo
         run: npm run migrate
       # Mesmo comando que roda na máquina de quem desenvolve. CI e local

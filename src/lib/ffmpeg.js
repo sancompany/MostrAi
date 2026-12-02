@@ -536,4 +536,124 @@ async function normalizar(caminhoEntrada, criativoId, duracaoMaximaImagem = null
   }
 }
 
-module.exports = { normalizar, probeMidia, subirParaStorage, recusaPorCusto };
+// Imagem da vitrine (logo da loja, foto do espaço — Marketplace): sai SEM
+// metadado nenhum e no tamanho que a página usa. Pedido do dono de 01/12/2026
+// (auditoria do Marketplace): a foto de celular carrega GPS, marca e modelo
+// do aparelho e data no EXIF, e o bucket é público.
+//   · `-map_metadata -1` + `bitexact`: nada do arquivo original (EXIF, XMP,
+//     ICC, comentários) nem a assinatura do encoder vai para a saída — o
+//     arquivo é recodificado do zero a partir dos pixels;
+//   · `-noautorotate` + a orientação EXIF aplicada à mão (imagem.js): o
+//     resultado é o mesmo no FFmpeg 5.1 da produção e no 6.1 local (as
+//     versões tratam a orientação do JPEG de jeitos diferentes);
+//   · redimensiona só para baixo, sem distorcer (`ladoMaximo` no maior lado);
+//   · `saida`: 'jpeg' (foto) ou 'png' (logo com transparência).
+// O teto de pixels e de memória é o mesmo do criativo (recusaPorCusto,
+// rodar, fila de um FFmpeg por vez).
+const ROTACAO_EXIF = {
+  2: 'hflip',
+  3: 'hflip,vflip',
+  4: 'vflip',
+  5: 'transpose=0',
+  6: 'transpose=1',
+  7: 'transpose=3',
+  8: 'transpose=2',
+};
+const TEMPO_MAXIMO_IMAGEM_WEB_MS = 60 * 1000;
+
+async function prepararImagemWeb(buffer, { ladoMaximo, saida = 'jpeg' }) {
+  const { orientacaoExif } = require('./imagem');
+  const id = crypto.randomUUID();
+  const entrada = path.join(os.tmpdir(), `${id}-entrada`);
+  const destino = path.join(os.tmpdir(), `${id}-web.${saida === 'png' ? 'png' : 'jpg'}`);
+  fs.writeFileSync(entrada, buffer);
+  try {
+    const midia = await probeMidia(entrada);
+    const recusa = recusaPorCusto({ ...midia, ehImagem: true });
+    if (recusa) throw Object.assign(new Error(recusa), { status: 400, origem: 'imagem' });
+    const lado = Number(ladoMaximo);
+    const filtros = [
+      ROTACAO_EXIF[orientacaoExif(buffer)],
+      `scale=w='min(${lado},iw)':h='min(${lado},ih)':force_original_aspect_ratio=decrease`,
+      saida === 'png' ? 'format=rgba' : 'format=yuvj420p',
+    ].filter(Boolean);
+    const codificador = saida === 'png' ? ['-c:v', 'png'] : ['-c:v', 'mjpeg', '-q:v', '3'];
+    await esperarVez();
+    let falha = null;
+    try {
+      await rodar(
+        'ffmpeg',
+        [
+          '-y',
+          '-threads',
+          '1',
+          '-max_pixels',
+          String(MAX_PIXELS_DECODIFICADOR),
+          '-noautorotate',
+          '-i',
+          entrada,
+          '-map',
+          '0:v:0',
+          '-frames:v',
+          '1',
+          '-map_metadata',
+          '-1',
+          '-vf',
+          filtros.join(','),
+          ...codificador,
+          '-fflags',
+          '+bitexact',
+          '-flags:v',
+          '+bitexact',
+          '-update',
+          '1',
+          destino,
+        ],
+        { memoria: TETO_MEMORIA_FFMPEG, timeout: TEMPO_MAXIMO_IMAGEM_WEB_MS },
+      );
+    } catch (err) {
+      falha = err;
+    } finally {
+      liberarVez();
+    }
+    if (falha?.origem === 'memoria') throw falha;
+    if (falha || !(fs.statSync(destino, { throwIfNoEntry: false })?.size > 0)) {
+      throw Object.assign(new Error(ERRO_IMAGEM_ILEGIVEL), { status: 400, origem: 'imagem', cause: falha });
+    }
+    return { buffer: fs.readFileSync(destino), contentType: saida === 'png' ? 'image/png' : 'image/jpeg' };
+  } finally {
+    fs.rmSync(entrada, { force: true });
+    fs.rmSync(destino, { force: true });
+  }
+}
+
+// Apaga um objeto do bucket público (imagem trocada ou loja anonimizada).
+// Nunca falha o chamador — bucket fora do ar não desfaz a operação; só
+// registra (mesmo arranjo do avatar, src/lib/avatar.js). Com STORAGE_CAPTURA
+// (e2e/local), apaga o arquivo da pasta.
+async function removerDoStorage(caminho) {
+  if (!caminho) return false;
+  if (process.env.STORAGE_CAPTURA && process.env.NODE_ENV !== 'production') {
+    fs.rmSync(path.join(process.env.STORAGE_CAPTURA, path.basename(caminho)), { force: true });
+    return true;
+  }
+  const bucket = process.env.SUPABASE_STORAGE_BUCKET;
+  if (!bucket || !process.env.SUPABASE_URL) return false;
+  try {
+    const { error } = await supabase.storage.from(bucket).remove([caminho]);
+    if (error) throw error;
+    return true;
+  } catch (err) {
+    console.error(`objeto ${path.basename(caminho)} não foi removido do bucket:`, err.message);
+    return false;
+  }
+}
+
+module.exports = {
+  normalizar,
+  probeMidia,
+  subirParaStorage,
+  recusaPorCusto,
+  prepararImagemWeb,
+  removerDoStorage,
+};

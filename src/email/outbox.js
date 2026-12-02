@@ -179,6 +179,10 @@ const MODELOS = {
     depois: (l) => comunicados.marcarEnviado(l),
     aoDesistir: (l, status, motivo) => comunicados.marcarDesistencia(l, status, motivo),
   },
+
+  // Marketplace de Lojas (src/lojas/emails.js): Admin, dona da loja, lead e
+  // contrato. A fila guarda só ids; o texto sai do banco na hora do envio.
+  ...require('../lojas/emails').MODELOS,
 };
 
 const TIPOS_EM_MASSA = Object.keys(MODELOS).filter((t) => MODELOS[t].emMassa);

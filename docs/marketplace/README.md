@@ -25,6 +25,7 @@ Decisão do dono em 26/11/2026; exceção registrada no `CONSTRAINTS.md`
 | Telas e governança do Modo Vitrine | **feita** (migration 124): trava de moderação do Admin, retenção de 12 meses dos contatos, upload de logo/foto, Admin → Lojas (lojas, planos de loja, moderação), painel da dona (`/anunciante/minha-loja`), páginas `/marketplace` e `/loja/<slug>` — tudo desligado sem `MARKETPLACE_ATIVO=1` |
 | Refinamentos do Modo Vitrine | **feita** (migration 125): candidatura pela Home ("Criar minha loja") e aprovação no Admin, formatos/pacotes, benefícios, 4 status de disponibilidade, avaliações moderadas (nota inicial 5,0 · Novo), card enxuto e página `/loja/<slug>/<espaco>` — desligado sem `MARKETPLACE_ATIVO=1` |
 | Funil completo | **feita** (migration 126): modalidade na candidatura (taxa, Mensal, Anual+), condições comerciais estruturadas para a V2 do San Checkout, gate de pagamento (`aguardando_pagamento`), curadoria individual de cada espaço (fila no Admin, aprovar ou pedir ajuste com motivo, mudança crítica volta à fila), filtros/ordem/busca da vitrine, prévia de link (`og:*`) e compartilhar, anti-spam (campo isca e envio repetido), avisos no painel |
+| Pacote da auditoria (01/12/2026) | **feita** (migration 127): e-mails pela fila (`src/lojas/emails.js` — Admin, dona, lead, contrato), imagens regravadas sem EXIF/GPS e redimensionadas com o arquivo antigo fora do bucket, LGPD na exclusão da conta (loja anonimizada na hora, fiscal 5 anos, expurgo), curadoria do perfil público (nome, logo, telefone, e-mail), CPF/CNPJ com dígito verificador, limitador do pedido por destino (CGNAT), filtros longe do botão do WhatsApp no celular, `/sitemap.xml` com as lojas |
 | Telas de loja no player (modo Completo) | não feita — exige a Etapa 2 antes |
 | Venda ao comprador, pedido, split | **vetada** até a V2 do San Checkout (conta PJ, subcontas) |
 | Cobrança do plano de loja pelo San Checkout | não feita — o pagamento é registrado pelo Admin |
@@ -278,12 +279,24 @@ Cada mudança fica em `lojas_eventos` (`loja_aprovada`,
 
 ## Limites conhecidos desta versão
 
-- **Contato e avaliação.** O limitador da Mostraí (`limiteTentativas`) conta
-  **toda** requisição por IP e rota — 10 a cada 15 minutos, no banco —, não
-  só os erros (a versão anterior deste texto dizia "erros", e estava
-  errada). A rota é a declarada (`/marketplace/api/lojas/:slug/contato`):
-  o teto vale para o mesmo IP somando todas as lojas. Junto vêm o campo isca
-  e a recusa do envio repetido.
+- **Avaliação.** O limitador da Mostraí (`limiteTentativas`) conta **toda**
+  requisição por IP e rota — 10 a cada 15 minutos, no banco. Junto vêm o
+  campo isca e a recusa do envio repetido.
+- **Pedido de orçamento** (desde 01/12/2026). Baldes por destino além do IP
+  (`limitePorBaldes`), para não travar quem divide IP (CGNAT): em 15 min, 5
+  do mesmo IP para a mesma loja e espaço, 40 do mesmo IP no total, 30 para a
+  mesma loja de qualquer IP. O teto da loja é o preço contra spam
+  distribuído: 30 pedidos legítimos em 15 minutos numa loja só barram o 31º.
+- **E-mail revisado antes de sair.** Os avisos são remontados do banco na
+  hora do envio: se o espaço já foi revisado, o perfil já foi decidido ou o
+  lead já saiu, o aviso é descartado (não manda informação velha). Com o
+  despacho imediato da fila (produção), isso só acontece se o SMTP estiver
+  fora e a fila esperar.
+- **Exclusão da conta.** A loja é anonimizada na hora e NÃO volta com a
+  recuperação da conta pelo suporte nos 60 dias (decisão do dono de
+  01/12/2026). O que sustenta obrigação fiscal (razão social, CPF/CNPJ,
+  contrato e pagamentos) fica 5 anos sem nada público; o nome e o documento
+  da CONTA seguem a regra da Core (ficam com a conta anonimizada).
 - **Modalidade por taxa.** Sem venda pela plataforma até a V2, a loja por
   taxa fica na vitrine sem pagar nada à Mostraí: o percentual está gravado,
   mas não há sobre o que cobrar.
@@ -314,3 +327,8 @@ Cada mudança fica em `lojas_eventos` (`loja_aprovada`,
    vale o jurídico conferir.
 7. Isentar alguma loja da tarifa do meio de pagamento: hoje travado no banco
    (decisão do dono: sem isenção).
+8. Termos de Uso §7: a curadoria do perfil (nome, logo, telefone e e-mail da
+   loja aprovada só mudam depois da revisão) e a anonimização da loja na
+   exclusão da conta estão na Política (dezembro de 2026) mas **não nos
+   Termos** — a mudança dos Termos não foi pedida neste pacote; vale incluir
+   na próxima revisão jurídica.

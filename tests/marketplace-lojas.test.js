@@ -9,6 +9,7 @@ const express = require('express');
 const session = require('express-session');
 const pool = require('../src/db/pool');
 const lojas = require('../src/lojas/repository');
+const apoioImagem = require('./apoio-imagem');
 const { hojeComercial } = require('../src/lib/vigencia');
 const anunciantesRepo = require('../src/anunciantes/repository');
 const criativosRepo = require('../src/anunciantes/criativos-repository');
@@ -83,7 +84,7 @@ async function lojaAtiva({ conta = null, inicio, plano = null, pagoAte } = {}) {
       conta_id: c.id,
       slug: `loja-${sufixo()}`,
       nome: 'Extra Painéis',
-      documento: '12345678000199',
+      documento: '11222333000181',
       cidade: 'Matão',
       uf: 'SP',
     },
@@ -304,7 +305,7 @@ test('catálogo: só espaço publicado de loja visível; filtros por cidade e ti
   assert.deepStrictEqual(await lojas.vitrine({ cidade, tipo: 'outdoor' }, emMatao('2030-03-10')), []);
   const publica = await lojas.lojaPublica(loja.slug, emMatao('2030-03-10'));
   const texto = JSON.stringify(publica);
-  for (const proibido of ['documento', 'razao_social', 'conta_id', 'assinatura', 'valor_mensal', '12345678000199']) {
+  for (const proibido of ['documento', 'razao_social', 'conta_id', 'assinatura', 'valor_mensal', '11222333000181']) {
     assert.ok(!texto.includes(proibido), `vitrine sem ${proibido}`);
   }
   // Vencida: a vitrine some inteira (o espaço publicado junto).
@@ -459,11 +460,11 @@ test('rotas ligadas: Admin cria e ativa, dona edita só a vitrine dela, público
     const criada = await app.chamar(
       'POST',
       '/admin/lojas',
-      { conta_id: dona.id, slug, nome: 'Painéis da Rota', documento: '12.345.678/0001-99' },
+      { conta_id: dona.id, slug, nome: 'Painéis da Rota', documento: '11.222.333/0001-81' },
       admin,
     );
     assert.strictEqual(criada.status, 201, JSON.stringify(criada.corpo));
-    assert.strictEqual(criada.corpo.documento, '12345678000199');
+    assert.strictEqual(criada.corpo.documento, '11222333000181');
     const lojaId = criada.corpo.id;
     // Ativar pelo botão de status não vale: a loja em rascunho é APROVADA
     // (modalidade e condições — migration 126).
@@ -528,17 +529,19 @@ test('rotas ligadas: Admin cria e ativa, dona edita só a vitrine dela, público
     );
     assert.strictEqual(aprovado.status, 200, JSON.stringify(aprovado.corpo));
     assert.strictEqual(aprovado.corpo.status, 'publicado');
-    // Loja ativa: a dona edita o perfil (nome, descrição), mas o cadastro
-    // conferido (documento) só muda pelo Admin.
+    // Loja ativa: a dona edita o perfil (descrição na hora; o nome fantasia
+    // passa pela revisão do Admin — migration 127), mas o cadastro conferido
+    // (documento) só muda pelo Admin.
     const edit = await app.chamar(
       'PATCH',
       '/conta/loja',
-      { documento: '99999999999', nome: 'Painéis da Rota Centro', descricao: 'Telas no centro' },
+      { documento: '52998224725', nome: 'Painéis da Rota Centro', descricao: 'Telas no centro' },
       daDona,
     );
     assert.strictEqual(edit.status, 200);
-    assert.strictEqual(edit.corpo.documento, '12345678000199');
-    assert.strictEqual(edit.corpo.nome, 'Painéis da Rota Centro');
+    assert.strictEqual(edit.corpo.documento, '11222333000181');
+    assert.strictEqual(edit.corpo.nome, 'Painéis da Rota', 'o nome público espera a revisão');
+    assert.deepStrictEqual(edit.corpo.alteracao_pendente, { nome: 'Painéis da Rota Centro' });
     assert.strictEqual(edit.corpo.descricao, 'Telas no centro');
     const ficha = await app.chamar('GET', '/conta/loja', null, daDona);
     assert.strictEqual(ficha.corpo.situacao, 'na_vitrine');
@@ -751,28 +754,30 @@ test('cadastro: dona preenche razão social e documento só em rascunho; depois,
   const dona = { operador: `conta:${conta.id}`, operadorAccess: null };
   const r = await lojas.atualizarLoja(
     loja.id,
-    { razao_social: 'Cadastro Painéis Ltda', documento: '12.345.678/0001-99' },
+    { razao_social: 'Cadastro Painéis Ltda', documento: '11.222.333/0001-81' },
     dona,
     { soVitrine: true },
   );
   assert.strictEqual(r.razao_social, 'Cadastro Painéis Ltda');
-  assert.strictEqual(r.documento, '12345678000199');
+  assert.strictEqual(r.documento, '11222333000181');
   await lojas.aprovarLoja(loja.id, { modalidade: 'taxa', taxa_percentual: 5 }, ADMIN);
   const depois = await lojas.atualizarLoja(
     loja.id,
-    { razao_social: 'Outra Ltda', documento: '98765432000100', nome: 'Cadastro Novo' },
+    { razao_social: 'Outra Ltda', documento: '98765432000198', nome: 'Cadastro Novo' },
     dona,
     { soVitrine: true },
   );
   assert.strictEqual(depois.razao_social, 'Cadastro Painéis Ltda');
-  assert.strictEqual(depois.documento, '12345678000199');
-  assert.strictEqual(depois.nome, 'Cadastro Novo');
+  assert.strictEqual(depois.documento, '11222333000181');
+  // Loja aprovada: o nome fantasia novo espera a revisão do Admin (migration 127).
+  assert.strictEqual(depois.nome, 'Cadastro');
+  assert.deepStrictEqual(depois.alteracao_pendente, { nome: 'Cadastro Novo' });
   await assert.rejects(
-    lojas.atualizarLoja(loja.id, { documento: '98765432000100' }, dona, { soVitrine: true }),
+    lojas.atualizarLoja(loja.id, { documento: '98765432000198' }, dona, { soVitrine: true }),
     /nada para alterar/,
   );
-  const adm = await lojas.atualizarLoja(loja.id, { documento: '98765432000100' }, ADMIN);
-  assert.strictEqual(adm.documento, '98765432000100');
+  const adm = await lojas.atualizarLoja(loja.id, { documento: '98765432000198' }, ADMIN);
+  assert.strictEqual(adm.documento, '98765432000198');
   // Logo e foto não entram por URL livre — só pelo upload.
   const comUrl = await lojas.atualizarLoja(
     loja.id,
@@ -861,7 +866,9 @@ test('páginas ligadas: vitrine, página da loja e painel da dona, sem nada inli
 // ---------------------------------------------------------------------------
 // IMAGENS: logo e foto só pelo upload, tipo pelos bytes, cada dona na sua
 // loja. STORAGE_CAPTURA desvia o arquivo para uma pasta local (sem Storage).
-test('imagens: upload de logo e foto conferido pelos bytes, e só na própria loja', async () => {
+test('imagens: upload de logo e foto conferido pelos bytes, e só na própria loja', {
+  skip: !apoioImagem.temFfmpeg && 'sem FFmpeg',
+}, async () => {
   process.env.MARKETPLACE_ATIVO = '1';
   const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'mkt-storage-'));
   const capturaAntes = process.env.STORAGE_CAPTURA;
@@ -871,14 +878,20 @@ test('imagens: upload de logo e foto conferido pelos bytes, e só na própria lo
     const hoje = hojeComercial();
     const { conta, loja } = await lojaAtiva({ inicio: hoje });
     const daDona = { 'x-conta': String(conta.id) };
-    const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32)]);
+    const PNG = apoioImagem.pngComTransparencia({ largura: 64, altura: 64 });
 
     assert.strictEqual((await app.enviar('/conta/loja/logo', PNG, 'logo.png')).status, 401);
+    // Loja ativa: a logo nova da dona espera a revisão do Admin (migration
+    // 127) — sobe com nome próprio, e a vitrine segue com a aprovada.
     const logo = await app.enviar('/conta/loja/logo', PNG, 'logo.png', daDona);
     assert.strictEqual(logo.status, 200, JSON.stringify(logo.corpo));
-    assert.match(logo.corpo.url, new RegExp(`^/e2e-storage/loja-${loja.id}-logo\\.png\\?v=\\d+$`));
-    assert.ok(fs.existsSync(path.join(pasta, `loja-${loja.id}-logo.png`)));
-    assert.strictEqual((await lojas.ficha(loja.id)).logo_url, logo.corpo.url);
+    assert.strictEqual(logo.corpo.em_revisao, true);
+    assert.match(logo.corpo.url, new RegExp(`^/e2e-storage/loja-${loja.id}-logo-\\d+\\.png\\?v=\\d+$`));
+    const arquivoLogo = logo.corpo.url.split('?')[0].replace('/e2e-storage/', '');
+    assert.ok(fs.existsSync(path.join(pasta, arquivoLogo)));
+    const fichaLogo = await lojas.ficha(loja.id);
+    assert.strictEqual(fichaLogo.logo_url, null, 'a vitrine não muda antes da revisão');
+    assert.strictEqual(fichaLogo.alteracao_pendente.logo_url, logo.corpo.url);
 
     // HTML com nome de imagem: recusado pelos bytes. Sem arquivo: 400.
     const falso = await app.enviar(
@@ -889,25 +902,30 @@ test('imagens: upload de logo e foto conferido pelos bytes, e só na própria lo
     );
     assert.strictEqual(falso.status, 400);
     assert.strictEqual((await app.chamar('POST', '/conta/loja/logo', null, daDona)).status, 400);
+    // Cabeçalho de PNG com o corpo corrompido: o FFmpeg não lê, 400 (nada sobe).
+    const corrompido = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32)]);
+    assert.strictEqual((await app.enviar('/conta/loja/logo', corrompido, 'x.png', daDona)).status, 400);
 
-    // Foto do espaço da própria loja.
+    // Foto do espaço da própria loja: sempre JPEG.
     const espaco = await lojas.criarEspaco(loja.id, ESPACO_LED, ADMIN);
     const foto = await app.enviar(`/conta/loja/espacos/${espaco.id}/foto`, PNG, 'f.png', daDona);
     assert.strictEqual(foto.status, 200, JSON.stringify(foto.corpo));
-    assert.match(foto.corpo.url, new RegExp(`^/e2e-storage/loja-${loja.id}-espaco-${espaco.id}\\.png\\?v=\\d+$`));
+    assert.match(foto.corpo.url, new RegExp(`^/e2e-storage/loja-${loja.id}-espaco-${espaco.id}\\.jpg\\?v=\\d+$`));
 
     // Espaço de OUTRA loja: 404, e nenhum arquivo é gravado.
     const outra = await lojaAtiva({ inicio: hoje });
     const daOutra = await lojas.criarEspaco(outra.loja.id, ESPACO_LED, ADMIN);
     const alheio = await app.enviar(`/conta/loja/espacos/${daOutra.id}/foto`, PNG, 'f.png', daDona);
     assert.strictEqual(alheio.status, 404);
-    assert.ok(!fs.existsSync(path.join(pasta, `loja-${loja.id}-espaco-${daOutra.id}.png`)));
+    assert.ok(!fs.existsSync(path.join(pasta, `loja-${loja.id}-espaco-${daOutra.id}.jpg`)));
     const { rows } = await pool.query('SELECT foto_url FROM lojas_espacos WHERE id = $1', [daOutra.id]);
     assert.strictEqual(rows[0].foto_url, null);
 
-    // O Admin sobe a logo de qualquer loja.
+    // O Admin sobe a logo de qualquer loja, direto (sem fila de revisão).
     const pelaMostrai = await app.enviar(`/admin/lojas/${outra.loja.id}/logo`, PNG, 'l.png', { 'x-admin': '1' });
     assert.strictEqual(pelaMostrai.status, 200, JSON.stringify(pelaMostrai.corpo));
+    assert.match(pelaMostrai.corpo.url, new RegExp(`^/e2e-storage/loja-${outra.loja.id}-logo\\.png\\?v=\\d+$`));
+    assert.strictEqual((await lojas.ficha(outra.loja.id)).logo_url, pelaMostrai.corpo.url);
   } finally {
     await app.fechar();
     if (capturaAntes === undefined) delete process.env.STORAGE_CAPTURA;
@@ -985,7 +1003,7 @@ test('rede própria intacta: playlist idêntica e conta anunciante sem plano/cic
   // benefícios, avaliação moderada e pedido com formato.
   const cand = await lojas.candidatarLoja(conta.id, {
     nome: `Telas da Conta ${sufixo()}`,
-    documento: '12345678000199',
+    documento: '11222333000181',
     telefone: '16999990000',
     cidade: 'Matão',
     uf: 'SP',

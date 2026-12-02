@@ -726,6 +726,9 @@ async function diagnosticarSmtp() {
 
 module.exports = {
   mensagem,
+  // O envio cru (com o layout já montado por `mensagem`), para os e-mails de
+  // outros módulos que passam pela mesma fila (src/lojas/emails.js).
+  enviar,
   usarTransporte,
   enviarSenhaAlterada,
   enviarEmailAlterado,

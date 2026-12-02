@@ -379,6 +379,16 @@ router.post('/anunciantes/me/excluir', exigirAnuncianteLogado, async (req, res) 
   // anonimização automática depois de 60 dias (src/titular/repository.js).
   await repo.atualizar(req.session.anuncianteId, { excluido_em: new Date(), foto_url: null });
   await removerAvatar(req.session.anuncianteId);
+  // A loja do Marketplace (se a conta tiver uma) sai da vitrine e é
+  // anonimizada NA HORA — perfil, contato, logo, espaços e fotos; o que é
+  // fiscal fica 5 anos (decisão do dono de 01/12/2026, src/lojas/repository.js).
+  // Falha aqui não desfaz a exclusão: a rotina de hora em hora do Marketplace
+  // repete (anonimizarLojasDeContasExcluidas).
+  try {
+    await require('../lojas/repository').anonimizarLojaDaConta(req.session.anuncianteId);
+  } catch (err) {
+    console.error('loja do Marketplace não foi anonimizada na exclusão (a rotina repete):', err.message);
+  }
   if (conta) {
     eventos.registrar(
       'conta:exclusao_pede',

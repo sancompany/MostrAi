@@ -172,6 +172,9 @@ app.use((req, res, proximo) => {
   return res.redirect(301, `${req.path}.html${busca}`);
 });
 
+// /sitemap.xml com as lojas do Marketplace quando ele está ligado; desligado,
+// passa direto para o arquivo estático abaixo (src/lojas/routes.js).
+app.get('/sitemap.xml', require('./lojas/routes').sitemapDoSite);
 app.use(express.static(path.join(__dirname, '..', 'public'), { setHeaders: setHeadersEstaticos }));
 
 // Login do admin por usuário/senha (env ADMIN_USER/ADMIN_PASSWORD) + sessão

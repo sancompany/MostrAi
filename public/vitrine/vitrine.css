@@ -25,6 +25,15 @@
 @media (max-width: 599px) {
   .vitrine-grid { grid-template-columns: 1fr; }
 }
+/* No celular o botão flutuante do WhatsApp (public/style.css, .whatsapp-fab)
+   ficava em cima do lado direito dos filtros — justo a seta do select de
+   "Disponibilidade", e o toque abria o WhatsApp em vez do filtro (auditoria de
+   01/12/2026). Os campos param antes da faixa do botão: largura dele + a
+   margem + 8px de folga, descontado o recuo do .wrap (20px). As variáveis são
+   as mesmas que o botão usa, então acompanham os tamanhos dele. */
+@media (max-width: 767px) {
+  .vitrine-filtros { padding-right: calc(var(--fab) + var(--fab-margem) + 8px - 20px); }
+}
 
 .espaco-card { display: flex; flex-direction: column; gap: 6px; }
 .espaco-card h4 { margin: 4px 0 0; }
@@ -230,3 +239,8 @@
 /* Compartilhar e o campo-armadilha (anti-spam: fora da tela, fora do teclado). */
 .compartilhar-acoes { margin-top: 8px; }
 .campo-armadilha { position: absolute; left: -10000px; top: auto; width: 1px; height: 1px; overflow: hidden; }
+
+/* Painel da loja: aviso da revisão do perfil (migration 127). */
+.loja-perfil-revisao { margin: 4px 0 12px; padding: 10px 12px; border-radius: var(--radius-campo); background: var(--card); border: 1px solid var(--border); font-size: .9rem; }
+.loja-perfil-revisao-pendente { border-color: #f0b429; background: #fff8e6; }
+.loja-perfil-revisao-recusada { border-color: #d64545; background: #fdecec; }
