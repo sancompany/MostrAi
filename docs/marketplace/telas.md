@@ -68,7 +68,7 @@ Tipos usados:
 - **Onde:** `public/perfil.js:126`, que chama `POST /anunciantes/me/excluir`.
 - **Faz:** exclui a conta. Se ela tem loja, a loja é anonimizada na hora (`anonimizarLojaDaConta`) e sai da vitrine.
 - **Chega de:** o perfil da conta (avatar).
-- **Leva para:** a sessão é encerrada. A loja some de V1/V2/V3, que passam a dar o 404 (V5), e do sitemap.
+- **Leva para:** a sessão é encerrada. A loja some de V1/V2/V3, que passam a dar o 404 (V4), e do sitemap.
 
 **E6 · Contato da Mostraí** — página da Core.
 - **Onde:** `/contato.html`.
@@ -115,7 +115,7 @@ Tipos usados:
   - erro: "Não foi possível carregar a loja agora".
 - **Chega de:** V3 (migalha com o nome da loja), do sitemap e de link compartilhado.
 - **Leva para:** V3 (card), V1 (voltar) e V2f.
-- **Fora da vitrine:** sem pagamento, vencida, suspensa, encerrada, anonimizada ou com a conta excluída, a rota responde o 404 do site (V5).
+- **Fora da vitrine:** sem pagamento, vencida, suspensa, encerrada, anonimizada ou com a conta excluída, a rota responde o 404 do site (V4).
 
 **V2f · Pedido de orçamento (geral da loja)** — formulário em V2.
 - **Onde:** `#formContato` em `loja.html`.
@@ -146,7 +146,7 @@ Tipos usados:
   - erro: "Não foi possível carregar o espaço agora".
 - **Chega de:** V1 e V2 (card), do sitemap (pela loja) e de link compartilhado.
 - **Leva para:** V1, V2, E7, V3f, V3a.
-- **Fora da vitrine:** espaço não publicado, bloqueado ou de loja fora da vitrine dá V5.
+- **Fora da vitrine:** espaço não publicado, bloqueado ou de loja fora da vitrine dá V4.
 
 **V3f · "Tenho interesse" (pedido de orçamento do espaço)** — formulário em V3.
 - **Onde:** `#formContato` em `espaco.html`.
@@ -168,7 +168,9 @@ Tipos usados:
 - **Chega de:** V3.
 - **Leva para:** a fila A8 (Avaliações). Aprovada, volta a V3 e conta na média.
 
-**V5 · 404 do site** — página de erro (Core).
+**V4 · 404 do site** — página de erro (Core). (Até a revisão de 02/12/2026 este
+item era "V5": a numeração pulava de V3a para V5 sem nenhuma tela no meio. Não
+havia V4 previsto; o 404 passou a ser V4.)
 - **Exibe:** o 404 padrão.
 - **Chega de:**
   - V2 ou V3 com a loja ou o espaço fora da vitrine;
@@ -424,7 +426,7 @@ e Avaliações.
 **A2b · "Suspender loja" / "Encerrar loja"** — janela com motivo obrigatório.
 - **Faz:** `POST /admin/lojas/<id>/status`.
 - **Chega de:** A2.
-- **Leva para:** A2. A loja sai da vitrine: V2 e V3 dão V5. A dona vê "Loja suspensa pela Mostraí" com o motivo, ou "Loja encerrada", em D8. **Não há e-mail.**
+- **Leva para:** A2. A loja sai da vitrine: V2 e V3 dão V4. A dona vê "Loja suspensa pela Mostraí" com o motivo, ou "Loja encerrada", em D8. **Não há e-mail.**
 
 **A2c · "Condições comerciais"** — janela.
 - **Campos:** modalidade e percentual. Para mensal/anual, exige antes um contrato ativo da modalidade.
@@ -442,7 +444,7 @@ e Avaliações.
 - **Campos:** plano de loja ativo e início. Sem plano ativo: "Crie um plano de loja antes (aba Planos de loja)." → A6.
 - **Faz:** `POST /admin/lojas/<id>/assinaturas`.
 - **Chega de:** A2.
-- **Leva para:** A2.
+- **Leva para:** A2 e, sem janela nem botão, para os avisos de contrato. O contrato criado entra na rotina de hora em hora (`rodarRetencao` → `verificarContratos`, em `src/lojas/emails.js`), que põe na fila **M9** ("Seu contrato da loja termina em breve", 5 dias antes do fim) e **M10** ("Sua loja saiu da vitrine", contrato vencido ou pagamento além da tolerância). São as arestas `A2e → M9` e `A2e → M10` da seção 2.3. O contrato criado na aprovação (A2a, modalidade Mensal/Anual+) entra na mesma rotina; o diagrama desenha a ligação só a partir de A2e.
 
 **A2f · "Registrar pagamento"** — janela.
 - **Campos:** pago até (no máximo o fim do contrato), valor, meio, referência.
@@ -550,16 +552,16 @@ Gatilho = o que a pessoa (ou o sistema) faz para seguir o caminho.
 | **E2** Menu da conta | qualquer página com a conta logada | D8 ← "Minha loja" · D2/D3/D4/D5 ← "Criar loja" · V1 ← "Marketplace" |
 | **E3** Home | `/` | D1/D2 ← "Criar minha loja" |
 | **E4** Entrar/Criar conta | D1 ← "Criar minha conta"/"Já tenho conta: entrar" | E2 (pelo Painel da conta) |
-| **E5** Excluir conta | perfil da conta | V5 ← loja anonimizada (V2/V3 deixam de existir) |
+| **E5** Excluir conta | perfil da conta | V4 ← loja anonimizada (V2/V3 deixam de existir) |
 | **E6** Contato | D5 ← "fale com a Mostraí" · D8a ← "Falar com a Mostraí sobre o pagamento" | — |
 | **E7** Mapa externo | V3 ← link do mapa | — (fora do site) |
 | **V1** Vitrine | E1 · V2 ← "← Todos os espaços" · V3 ← migalha "Marketplace" · sitemap · A4 ← espaço aprovado · A2f ← pagamento libera a loja | V3 ← card · D1/D2 ← "Crie a sua loja" (V1a) |
-| **V2** Página da loja | V3 ← migalha (nome da loja) · D8 ← "Ver página pública" · A2 ← link `/loja/<slug>` · sitemap | V3 ← card · V1 ← "← Todos os espaços" · V2f · V5 (fora da vitrine) |
+| **V2** Página da loja | V3 ← migalha (nome da loja) · D8 ← "Ver página pública" · A2 ← link `/loja/<slug>` · sitemap | V3 ← card · V1 ← "← Todos os espaços" · V2f · V4 (fora da vitrine) |
 | **V2f** Pedido geral | V2 | M8 ← pedido enviado |
-| **V3** Página do espaço | V1 ← card · V2 ← card · D9 ← "Ver página" · A8 ← avaliação aprovada · A4 ← espaço aprovado · A2h/A7 ← bloquear (tira) | V1 ← migalha · V2 ← migalha · E7 ← mapa · V3f ← "Tenho interesse"/"Quero este" · V3a ← "Avaliar este espaço" · V5 (fora da vitrine) |
+| **V3** Página do espaço | V1 ← card · V2 ← card · D9 ← "Ver página" · A8 ← avaliação aprovada · A4 ← espaço aprovado · A2h/A7 ← bloquear (tira) | V1 ← migalha · V2 ← migalha · E7 ← mapa · V3f ← "Tenho interesse"/"Quero este" · V3a ← "Avaliar este espaço" · V4 (fora da vitrine) |
 | **V3f** Tenho interesse | V3 | M8 ← pedido enviado |
 | **V3a** Avaliar | V3 | A8 ← avaliação pendente |
-| **V5** 404 | V2/V3 fora da vitrine · E5 · qualquer rota com a chave desligada | menu do site |
+| **V4** 404 | V2/V3 fora da vitrine · E5 · qualquer rota com a chave desligada | menu do site |
 | **D1** Criar loja sem sessão | E3 · V1a | E4 ← "Criar minha conta"/"entrar" |
 | **D2** Formulário | E2 ← "Criar loja" · E3 · V1a · D6 ← "Criar minha loja" | D3 ← "Enviar candidatura" · M1 |
 | **D3** Em análise | D2 · E2 · D7 ← "ver a candidatura" | D4/D5 (depois de A3) |
@@ -582,18 +584,18 @@ Gatilho = o que a pessoa (ou o sistema) faz para seguir o caminho.
 | **M6** | A4 · A4m | D9 |
 | **M7** | A5 · A5m | D13 |
 | **M8** | V2f · V3f | D12 |
-| **M9** | rotina de hora em hora (contrato de A2e/A2a) | D8 |
-| **M10** | rotina de hora em hora (contrato de A2e/A2a) | D8 |
+| **M9** | A2e (contrato → rotina de hora em hora; o contrato da aprovação, A2a, entra na mesma rotina) | D8 |
+| **M10** | A2e (contrato → rotina de hora em hora; o contrato da aprovação, A2a, entra na mesma rotina) | D8 |
 | **A1** Lojas | menu do Admin · A2 ← migalha/"Voltar" | A2 ← linha · A1m ← "+ Nova loja" · A3 ← selo "Candidatura" |
 | **A1m** Nova loja | A1 | A2 ← "Criar loja" |
 | **A2** Ficha | A1 · A1m · A3 · A4 · A7 (link da loja) | A2a · A2b · A2c · A2d · A2e · A2f · A2g · A2h · A2i · V2 ← `/loja/<slug>` |
 | **A2a** Aprovar | A2 · A3 | M4 · A6 ← "crie um plano desta modalidade" |
-| **A2b** Suspender/Encerrar | A2 | A2 · V5 (a loja sai da vitrine) · D8 (situação) |
+| **A2b** Suspender/Encerrar | A2 | A2 · V4 (a loja sai da vitrine) · D8 (situação) |
 | **A2c** Condições | A2 | A2 · D8 |
 | **A2d** Editar cadastro | A2 | A2 · V2 |
-| **A2e** Nova assinatura/Renovar | A2 | A2 · A6 ← sem plano ativo · M9/M10 (rotina) |
+| **A2e** Nova assinatura/Renovar | A2 | A2 · A6 ← sem plano ativo · M9 ← 5 dias antes do fim · M10 ← vencido ou em atraso (as duas pela rotina de hora em hora) |
 | **A2f** Registrar pagamento | A2 | A2 · D8 · V1 |
-| **A2g** Cancelar contrato | A2 | A2 · D8 · V5 |
+| **A2g** Cancelar contrato | A2 | A2 · D8 · V4 |
 | **A2h** Bloquear espaço | A2 · A7 | V3 (sai) · D9 (motivo) |
 | **A2i** Liberar espaço | A2 · A7 | D9 |
 | **A3** Candidaturas | menu do Admin · M1 · A1 | A2a ← "Aprovar…" · A3r ← "Recusar…" |
@@ -625,13 +627,21 @@ ela permite acender os caminhos de **entrada** (arestas com `para = id`) e os de
 **saída** (arestas com `de = id`).
 
 ```js
-// Raias (colunas do diagrama). `x` é a posição lógica no viewBox (largura 1320).
+// Raias (colunas do diagrama). Na página "Telas do Marketplace" o `x` de cada
+// raia é FIXO no código (não é calculado nem recebido): é o centro da coluna,
+// em unidades do viewBox, de largura lógica W = 1320. O SVG é desenhado uma vez
+// nessas coordenadas (`viewBox="0 0 1320 H"`) e o navegador o escala com
+// `width: 100%`; no celular, o contêiner `overflow-x: auto` segura o desenho com
+// `min-width: 1100px`. Cada nó é uma caixa de 184 × 46 centrada em
+// (x da raia, 58 + linha × 78), com H = 58 + 10 × 78 + 20 = 858. Ali cada nó
+// traz também a `linha` (0 a 9) na raia. A lista NOS abaixo não traz `linha`:
+// para desenhá-la, use a ordem do nó dentro da raia.
 const RAIAS = [
-  { id: 'ent',  nome: 'Portas de entrada (Core)', cor: 'cinza'   },
-  { id: 'pub',  nome: 'Visitante',                cor: 'vermelho'},
-  { id: 'dona', nome: 'Conta e dona da loja',     cor: 'azul'    },
-  { id: 'mail', nome: 'E-mails (fila)',           cor: 'âmbar'   },
-  { id: 'adm',  nome: 'Admin → Lojas',            cor: 'verde'   },
+  { id: 'ent',  nome: 'Portas de entrada (Core)', cor: 'cinza',    x: 100  },
+  { id: 'pub',  nome: 'Visitante',                cor: 'vermelho', x: 380  },
+  { id: 'dona', nome: 'Conta e dona da loja',     cor: 'azul',     x: 660  },
+  { id: 'mail', nome: 'E-mails (fila)',           cor: 'âmbar',    x: 940  },
+  { id: 'adm',  nome: 'Admin → Lojas',            cor: 'verde',    x: 1220 },
 ];
 // Nó: { id, raia, tipo: 'pagina'|'aba'|'secao'|'janela'|'formulario'|'estado'|'email'|'menu', nome, rota }
 const NOS = [
@@ -648,7 +658,7 @@ const NOS = [
   { id: 'V3', raia: 'pub', tipo: 'pagina', nome: 'Página do espaço', rota: '/loja/<slug>/<espaço>' },
   { id: 'V3f', raia: 'pub', tipo: 'formulario', nome: 'Tenho interesse', rota: '/loja/<slug>/<espaço> #formContato' },
   { id: 'V3a', raia: 'pub', tipo: 'formulario', nome: 'Avaliar este espaço', rota: '/loja/<slug>/<espaço> #formAvaliacao' },
-  { id: 'V5', raia: 'pub', tipo: 'pagina', nome: '404 do site', rota: '—' },
+  { id: 'V4', raia: 'pub', tipo: 'pagina', nome: '404 do site', rota: '—' },
   { id: 'D1', raia: 'dona', tipo: 'estado', nome: 'Criar loja · sem sessão', rota: '/anunciante/criar-loja' },
   { id: 'D2', raia: 'dona', tipo: 'formulario', nome: 'Criar loja · formulário', rota: '/anunciante/criar-loja' },
   { id: 'D3', raia: 'dona', tipo: 'estado', nome: 'Candidatura em análise', rota: '/anunciante/criar-loja' },
@@ -700,11 +710,11 @@ const NOS = [
 const ARESTAS = [
   ['E1', 'V1', 'Marketplace'], ['E2', 'D8', 'Minha loja'], ['E2', 'D2', 'Criar loja'], ['E2', 'V1', 'Marketplace'],
   ['E3', 'D1', 'Criar minha loja (sem sessão)'], ['E3', 'D2', 'Criar minha loja (com sessão)'],
-  ['E4', 'E2', 'volta pelo menu'], ['E5', 'V5', 'loja anonimizada'],
+  ['E4', 'E2', 'volta pelo menu'], ['E5', 'V4', 'loja anonimizada'],
   ['V1', 'V3', 'card'], ['V1', 'D2', 'Crie a sua loja (vitrine vazia)'],
-  ['V2', 'V3', 'card'], ['V2', 'V1', '← Todos os espaços'], ['V2', 'V2f', 'Peça um orçamento'], ['V2', 'V5', 'fora da vitrine'],
+  ['V2', 'V3', 'card'], ['V2', 'V1', '← Todos os espaços'], ['V2', 'V2f', 'Peça um orçamento'], ['V2', 'V4', 'fora da vitrine'],
   ['V3', 'V1', 'migalha'], ['V3', 'V2', 'migalha (nome da loja)'], ['V3', 'E7', 'mapa'],
-  ['V3', 'V3f', 'Tenho interesse / Quero este'], ['V3', 'V3a', 'Avaliar este espaço'], ['V3', 'V5', 'fora da vitrine'],
+  ['V3', 'V3f', 'Tenho interesse / Quero este'], ['V3', 'V3a', 'Avaliar este espaço'], ['V3', 'V4', 'fora da vitrine'],
   ['V2f', 'M8', 'pedido enviado'], ['V3f', 'M8', 'pedido enviado'], ['V3a', 'A8', 'avaliação pendente'],
   ['D1', 'E4', 'Criar minha conta / entrar'], ['D2', 'D3', 'Enviar candidatura'], ['D2', 'M1', 'candidatura na fila'],
   ['D3', 'D4', 'aprovada'], ['D3', 'D5', 'recusada'], ['D4', 'D8', 'Abrir minha loja'], ['D5', 'E6', 'fale com a Mostraí'],
@@ -723,8 +733,8 @@ const ARESTAS = [
   ['A2', 'A2d', 'Editar cadastro'], ['A2', 'A2e', 'Nova assinatura / Renovar'], ['A2', 'A2f', 'Registrar pagamento'],
   ['A2', 'A2g', 'Cancelar contrato'], ['A2', 'A2h', 'Bloquear'], ['A2', 'A2i', 'Liberar'], ['A2', 'V2', '/loja/<slug>'],
   ['A2a', 'M4', 'aprovada'], ['A2a', 'A6', 'crie um plano desta modalidade'],
-  ['A2b', 'V5', 'loja sai da vitrine'], ['A2b', 'D8', 'situação suspensa/encerrada'], ['A2c', 'D8', 'condições novas'],
-  ['A2d', 'V2', 'cadastro direto'], ['A2e', 'A6', 'sem plano ativo'], ['A2e', 'M9', 'contrato (rotina)'], ['A2e', 'M10', 'contrato (rotina)'],
+  ['A2b', 'V4', 'loja sai da vitrine'], ['A2b', 'D8', 'situação suspensa/encerrada'], ['A2c', 'D8', 'condições novas'],
+  ['A2d', 'V2', 'cadastro direto'], ['A2e', 'A6', 'sem plano ativo'], ['A2e', 'M9', 'rotina: 5 dias antes do fim'], ['A2e', 'M10', 'rotina: vencido ou em atraso'],
   ['A2f', 'D8', 'pagamento libera'], ['A2f', 'V1', 'loja entra na vitrine'], ['A2g', 'D8', 'sem contrato ativo'],
   ['A2h', 'V3', 'espaço sai da vitrine'], ['A2h', 'D9', 'motivo do bloqueio'], ['A2i', 'D9', 'pode reenviar'],
   ['A3', 'A2a', 'Aprovar…'], ['A3', 'A3r', 'Recusar…'], ['A3r', 'M5', 'recusada'],
@@ -765,7 +775,7 @@ flowchart LR
     V3["/loja/slug/espaço"]
     V3f(["Tenho interesse"])
     V3a(["Avaliar"])
-    V5["404"]
+    V4["404"]
   end
   subgraph dona["Conta e dona da loja"]
     D1(["Criar loja: sem sessão"])
@@ -826,19 +836,19 @@ flowchart LR
   E3-->D1
   E3-->D2
   E4-->E2
-  E5-->V5
+  E5-->V4
   V1-->V3
   V1-->D2
   V2-->V3
   V2-->V1
   V2-->V2f
-  V2-->V5
+  V2-->V4
   V3-->V1
   V3-->V2
   V3-->E7
   V3-->V3f
   V3-->V3a
-  V3-->V5
+  V3-->V4
   V2f-->M8
   V3f-->M8
   V3a-->A8
@@ -894,7 +904,7 @@ flowchart LR
   A2-->V2
   A2a-->M4
   A2a-->A6
-  A2b-->V5
+  A2b-->V4
   A2b-->D8
   A2c-->D8
   A2d-->V2
@@ -967,6 +977,18 @@ existiam.
 | "Minha loja" (`#navLoja` e o link do cabeçalho logado) | menu da conta | **continua visível** para conta com o papel `loja`: não usa `data-mkt` e só depende do papel |
 
 ### 3.3 Pontas soltas do estado desligado (lidas no código, não corrigidas)
+
+**Nenhuma das quatro entra no PR #173.** O PR não mexe em `public/layout.js`,
+no `public/admin/index.page.js` nem no texto dos e-mails, e esta revisão do
+documento ficou restrita à consistência. As quatro ficam como **pendência
+posterior**:
+
+| # | Ponta solta | Neste PR | Depois |
+|---|---|---|---|
+| 1 | "Minha loja" leva ao 404 com a chave desligada | não | pendência; é a única que pede código (marcar os dois links com `data-mkt`) e a primeira a fazer |
+| 2 | Admin abre `#lojas/...` pelo endereço direto e mostra erro | não | pendência baixa: é o comportamento de todo módulo oculto do Admin |
+| 3 | Cache de 5 minutos do estado da chave nos menus | não | pendência baixa: aceitar como está ou diminuir o tempo |
+| 4 | Botões de e-mails já enviados caem no 404 | não | registro: não há o que fazer num e-mail já enviado |
 
 - **"Minha loja" leva ao 404.** Com a chave desligada, a conta que tem o papel
   `loja` ainda vê "Minha loja" no menu, e o link cai no 404 (D8 está atrás do
