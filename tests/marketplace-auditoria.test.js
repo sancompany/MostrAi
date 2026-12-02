@@ -742,3 +742,19 @@ test('CSS: no celular os filtros da vitrine param antes do botão do WhatsApp (m
   const base = fs.readFileSync(path.join(__dirname, '..', 'public', 'style.css'), 'utf8');
   assert.match(base, /\.whatsapp-fab \{[^}]*var\(--fab\)/, 'o botão usa as mesmas variáveis');
 });
+
+test('menu: Minha loja segue a chave do Marketplace (sem link para o 404 com a chave desligada)', () => {
+  const layout = fs.readFileSync(path.join(__dirname, '..', 'public', 'layout.js'), 'utf8');
+  const links = layout.match(/<a href="\/anunciante\/minha-loja"[^>]*>Minha loja<\/a>/g) || [];
+  assert.strictEqual(links.length, 2, 'menu da conta e cabeçalho logado das páginas públicas');
+  for (const a of links) {
+    assert.match(a, /data-mkt data-minha-loja/, a);
+    assert.match(a, /\bhidden\b/, 'nasce escondido');
+  }
+  // A regra de exibição: só com a chave ligada (mktAtivo) e com loja.
+  const pintar = layout.slice(layout.indexOf('function pintarMarketplace'), layout.indexOf('window.marketplaceAtivo'));
+  assert.match(pintar, /if \(!mktAtivo\) return;/);
+  assert.match(pintar, /data-minha-loja'\)\) el\.hidden = temLoja !== true/);
+  // Ninguém mais mostra a aba só pelo papel.
+  assert.doesNotMatch(layout, /navLoja'\);\s*if \(loja\) loja\.hidden/);
+});

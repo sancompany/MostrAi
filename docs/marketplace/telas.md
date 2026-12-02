@@ -47,7 +47,7 @@ Tipos usados:
   - `navConta()`, nas páginas da conta: `#navLoja` e `[data-mkt][data-criar-loja]`.
   - O cabeçalho que a conta logada ganha nas páginas públicas (bloco ~linha 398) traz "Minha loja" (só com o papel `loja`), "Marketplace" (`LINK_MARKETPLACE`) e "Criar loja".
 - **Exibe:**
-  - "Minha loja" aparece quando a conta tem o papel `loja`. **Não** depende da chave (ver seção 3).
+  - "Minha loja" aparece quando a conta tem o papel `loja` **e** a chave está ligada: os dois links usam `data-mkt data-minha-loja` e seguem `pintarMarketplace`, como "Marketplace". Até o PR #173 ele dependia só do papel e levava ao 404 com a chave desligada (seção 3.3).
   - "Criar loja" aparece só com a chave ligada e para quem ainda não tem loja (`temLoja === false`).
 - **Chega de:** qualquer página com a conta logada.
 - **Leva para:** "Minha loja" → D8 (painel). "Criar loja" → D2/D3/D4/D5, conforme o estado da candidatura. "Marketplace" → V1.
@@ -614,8 +614,8 @@ Gatilho = o que a pessoa (ou o sistema) faz para seguir o caminho.
 | Elemento | Menu | Condição para aparecer | Destino |
 |---|---|---|---|
 | `LINK_MARKETPLACE` ("Marketplace", `data-mkt`) | menu público (`navPublico`) e cabeçalho da conta logada nas páginas públicas | chave ligada (`marketplaceAtivo()` → `pintarMarketplace`) | V1 |
-| `#navLoja` ("Minha loja") | menu da conta (`navConta`) | conta com o papel `loja` (`aplicarPapeisNoMenu`) — **independe da chave** | D8 |
-| "Minha loja" (sem id) | cabeçalho da conta logada nas páginas públicas | conta com o papel `loja` — **independe da chave** | D8 |
+| `#navLoja` ("Minha loja", `data-mkt data-minha-loja`) | menu da conta (`navConta`) | chave ligada **e** conta com o papel `loja` (`temLoja === true`, em `pintarMarketplace`) | D8 |
+| "Minha loja" (sem id, `data-mkt data-minha-loja`) | cabeçalho da conta logada nas páginas públicas | chave ligada **e** conta com o papel `loja` | D8 |
 | `[data-mkt][data-criar-loja]` ("Criar loja") | menu da conta e cabeçalho logado | chave ligada **e** conta sem loja (`temLoja === false`) | D2/D3/D4/D5 |
 | `index.html` `<span data-mkt>` ("Criar minha loja") | Home | chave ligada | D1/D2 |
 | Admin → item "Lojas" | `index.page.js` (`mostrarApp` → `marketplaceNoMenu`) | `GET /admin/marketplace/estado` → `{ativo: true}` | A1…A8 |
@@ -974,27 +974,29 @@ existiam.
 | "Criar loja" (`[data-mkt][data-criar-loja]`) | menu da conta e cabeçalho logado | **oculto** |
 | "Criar minha loja" (`<span data-mkt>`) | Home (`public/index.html`) | **oculto** |
 | Item "Lojas" do Admin | `public/admin/index.page.js` (módulo `lojas`, `oculto: true`) | **oculto** (`marketplaceNoMenu` devolve `false`) |
-| "Minha loja" (`#navLoja` e o link do cabeçalho logado) | menu da conta | **continua visível** para conta com o papel `loja`: não usa `data-mkt` e só depende do papel |
+| "Minha loja" (`#navLoja` e o link do cabeçalho logado) | menu da conta e cabeçalho logado | **oculto** (desde o PR #173: `data-mkt data-minha-loja`; antes ficava visível pelo papel e levava ao 404) |
 
 ### 3.3 Pontas soltas do estado desligado (lidas no código, não corrigidas)
 
-**Nenhuma das quatro entra no PR #173.** O PR não mexe em `public/layout.js`,
-no `public/admin/index.page.js` nem no texto dos e-mails, e esta revisão do
-documento ficou restrita à consistência. As quatro ficam como **pendência
-posterior**:
+**A primeira está resolvida no PR #173.** As outras três ficam como
+**pendência posterior**, de baixa prioridade ou só registro:
 
 | # | Ponta solta | Neste PR | Depois |
 |---|---|---|---|
-| 1 | "Minha loja" leva ao 404 com a chave desligada | não | pendência; é a única que pede código (marcar os dois links com `data-mkt`) e a primeira a fazer |
+| 1 | "Minha loja" leva ao 404 com a chave desligada | **sim — resolvida** (`public/layout.js`: os dois links ganharam `data-mkt data-minha-loja hidden` e `pintarMarketplace` só os mostra com a chave ligada e o papel `loja`) | — |
 | 2 | Admin abre `#lojas/...` pelo endereço direto e mostra erro | não | pendência baixa: é o comportamento de todo módulo oculto do Admin |
 | 3 | Cache de 5 minutos do estado da chave nos menus | não | pendência baixa: aceitar como está ou diminuir o tempo |
 | 4 | Botões de e-mails já enviados caem no 404 | não | registro: não há o que fazer num e-mail já enviado |
 
-- **"Minha loja" leva ao 404.** Com a chave desligada, a conta que tem o papel
-  `loja` ainda vê "Minha loja" no menu, e o link cai no 404 (D8 está atrás do
-  prefixo `/anunciante/minha-loja`). Correção sugerida: marcar os dois links
-  com `data-mkt` (sem `data-criar-loja`), para que sigam a mesma regra do item
-  "Marketplace".
+- **"Minha loja" levava ao 404 — resolvido no PR #173.** Com a chave
+  desligada, a conta que tem o papel `loja` via "Minha loja" no menu, e o link
+  caía no 404 (D8 está atrás do prefixo `/anunciante/minha-loja`). A rota já
+  era a certa; o que faltava era seguir a chave. Os dois links agora têm
+  `data-mkt data-minha-loja hidden` e `pintarMarketplace` só os mostra com a
+  chave ligada e a conta com loja. Conferido no navegador nas 8 combinações
+  (menu da conta e cabeçalho público × chave ligada/desligada × com e sem
+  loja). O teste "menu: Minha loja segue a chave" (`tests/marketplace-auditoria.test.js`)
+  segura a regra.
 - **Admin pelo endereço direto.** O item "Lojas" some do menu, mas `oculto` só
   tira o botão. O módulo continua alcançável por `#lojas/...`, como os outros
   módulos ocultos do Admin. Aberta assim, a tela chama `/admin/lojas/*`, recebe
