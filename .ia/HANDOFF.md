@@ -1,10 +1,18 @@
 # Current Handoff
 
 ## Updated
-2026-12-02 — **Marketplace: pacote da auditoria** (pedido do dono de
-01/12/2026), branch `claude/beautiful-faraday-cjq1nt-marketplace-melhorias`
-sobre `main` `81ec9f9`. Migration 127 (aditiva, só `lojas`). PR rascunho;
-merge, migration em produção e deploy **não autorizados ainda**.
+2026-12-02 — **PUBLICADO: Marketplace, pacote da auditoria** (PR #173, squash
+`99be27a`, com autorização do dono). Backup antes do deploy:
+`/backups/mostrai-20261202-193340.sql.gz` (184 KB, conferido pelo script).
+Migration 127 aplicada pelo arranque do contêiner (7 colunas em `lojas`, CHECK
+do documento com o CNPJ alfanumérico, 2 CHECKs novos). Conferido depois do
+deploy: `/health` → `ok:true`, `/marketplace/api/estado` → `ativo:true`,
+`/planos` e `/pontos` byte a byte iguais aos de antes (Core intacta),
+`/sitemap.xml` com `/marketplace`, `/admin` atrás do Cloudflare Access. Em
+produção: 0 lojas e 0 planos de loja. O mesmo PR incluiu "Minha loja" seguindo
+a chave (`public/layout.js`, `data-mkt data-minha-loja`), `docs/marketplace/telas.md`
+(60 telas, 106 ligações) e a seção Marketplace de `docs/teia.md`.
+Detalhes do pacote (como era antes do merge):
 - E-mails pela fila (`src/lojas/emails.js`, modelos registrados em
   `src/email/outbox.js`): candidatura/espaço/perfil → Admin; aprovada/
   recusada, espaço revisado, perfil revisado, lead, contrato a 5 dias, fora
