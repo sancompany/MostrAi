@@ -1,6 +1,17 @@
 # Current Handoff
 
 ## Updated
+2026-12-03 (fim de tarde) — **PR #175 em produção** (squash `b01d9d4`,
+`deployedSHA` conferido). Branch `claude/beautiful-faraday-cjq1nt-marketplace-formatos`:
+posicionamento multi-formato do Marketplace (regra do dono: catálogo aberto
+a qualquer mídia, física ou digital — outdoor de lona, placa de rodovia,
+frontlight, empena, totem, LED, tela, indoor; nunca "só LED") na Home,
+`/marketplace`, criar loja, painel, rótulos dos tipos e Termos §7.1; os 6
+tipos do banco NÃO mudaram (só o rótulo). Item 10 do README do Marketplace
+virou regra definitiva. Backlog do CNPJ alfanumérico no San Checkout:
+sancompany/san_checkout#76. O pedido do dono veio cortado na "Etapa 3 —
+categorias criadas por loja": não desenhar categorias antes do texto inteiro.
+
 2026-12-03 (tarde) — **PR #174 em produção** (squash `9db62f0`, migrations
 128/129 aplicadas às 12:38, RLS nas 11 tabelas, Core intacta). Revisão do
 Codex no #174 tratada em branch própria

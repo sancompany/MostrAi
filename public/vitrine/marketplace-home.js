@@ -16,7 +16,7 @@
     const destaque = espacos.slice(0, 4);
     $('mktHomePontos').innerHTML = destaque.length
       ? destaque.map(V.cartao).join('')
-      : '<p class="u-dim">Os primeiros pontos estão chegando. Tem tela ou painel? Seja a primeira loja da sua cidade.</p>';
+      : '<p class="u-dim">Os primeiros pontos estão chegando. Tem outdoor, placa, painel ou tela? Seja a primeira loja da sua cidade.</p>';
     $('mktHomePlanos').innerHTML = planos
       .map(
         (p) =>

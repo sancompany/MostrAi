@@ -970,7 +970,7 @@ test('Home: seção do Marketplace só com a chave ligada, com pontos, os 3 plan
   const html = ler('public/index.html');
   const secao = html.match(/<section[^>]*id="marketplaceHome"[\s\S]*?<\/section>/)[0];
   assert.match(secao, /data-mkt hidden/, 'escondida até o servidor dizer que está ligado');
-  assert.ok(secao.includes('Para quem quer anunciar') && secao.includes('Para quem tem tela ou ponto'));
+  assert.ok(secao.includes('Para quem quer anunciar') && secao.includes('Para quem tem espaço de mídia'));
   assert.ok(secao.includes('id="mktHomePontos"') && secao.includes('href="/marketplace"'));
   assert.ok(secao.includes('id="mktHomePlanos"'));
   assert.ok(secao.includes('3 dias grátis + assinatura mensal no cartão'));

@@ -1,7 +1,20 @@
 # Marketplace de Lojas — porta de entrada
 
-Lojas de terceiros (empresas de mídia, donos de painel, totem ou tela) com
-vitrine pública dentro da Mostraí. **Modelo comercial único desde a
+Lojas de terceiros (empresas de mídia exterior e indoor: outdoor de lona,
+placa de beira de pista e de rodovia, frontlight, empena, totem, painel de
+LED, tela digital) com vitrine pública dentro da Mostraí.
+
+**Comunicação (regra do dono, 03/12/2026):** o Marketplace é um catálogo
+aberto a **qualquer formato de mídia, físico ou digital**, que possa ser
+ofertado como ponto — nunca só "painel de LED". Texto novo de tela, e-mail
+ou documento cita os formatos físicos junto com os digitais (Home,
+`/marketplace`, `/anunciante/criar-loja`, painel da loja, Termos §7.1). O
+ponto já tem o que um outdoor estático precisa: `medidas`, localização,
+fotos, `duracao_anuncio` (período da veiculação, ex.: 14 dias de lona) e
+`horario_exibicao` opcionais, WhatsApp e preço médio opcional. Os tipos do
+filtro continuam os 6 da migration 123 (`tela_indoor`, `painel_led`,
+`totem`, `outdoor`, `empena`, `outro`); "outdoor" cobre lona, placa de
+rodovia e frontlight. **Modelo comercial único desde a
 consolidação de 03/12/2026 (migration 129):** três planos mensais — Start
 R$29, Essencial R$69, Pro R$99 — só no cartão, pelo San Checkout, com 3 dias
 grátis sem cartão a partir da aprovação. "Por taxa" e "Anual+" seguem no
@@ -460,9 +473,16 @@ Cada mudança fica em `lojas_eventos` (`loja_aprovada`,
    não foi mexida — os dados novos (banner, galeria, WhatsApp, endereço e
    mapa da loja, horários, redes, site) estão no inventário e entram na
    próxima revisão da Política.
-10. Consolidação (03/12/2026), a confirmar: (a) suspensão pelo Admin não
-    cancela a cobrança no cartão; (b) "Por taxa" e "Anual+" antigos seguem
-    até o fim do contrato, sem migração automática para os planos novos; (c)
-    tolerância depois da recusa do cartão = a do plano; (d) **revisão por
-    advogado** do Termos §7 (teste, assinatura, cancelamento) e da Política
-    antes de divulgar; quem já tem loja deve ser avisado da mudança.
+10. Consolidação (03/12/2026). **Regras definitivas** (confirmadas pelo
+    dono em 03/12/2026, não mais provisórias): (a) suspensão pelo Admin
+    **não** cancela a cobrança no cartão — cancelar é encerrar ou cancelar o
+    contrato; (b) os contratos antigos "Por taxa" e "Anual+" seguem válidos
+    até o fim, sem migração automática para os planos novos; (c) depois da
+    recusa do cartão vale a tolerância do plano (`dias_tolerancia`). Ainda
+    aberto: (d) **revisão por advogado** do Termos §7 (teste, assinatura,
+    cancelamento) e da Política antes de divulgar; quem já tem loja deve ser
+    avisado da mudança.
+11. CNPJ alfanumérico no cartão: travado até o San Checkout aceitar letras
+    (ver "Limites conhecidos"). Registrado no backlog do Checkout em
+    `docs/proximas-versoes.md` daquele repositório
+    (sancompany/san_checkout#76).
