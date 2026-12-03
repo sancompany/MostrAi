@@ -1,9 +1,10 @@
 // /marketplace — vitrine geral: só espaços publicados (aprovados pela
 // Mostraí) de lojas que estão na vitrine. A regra é do servidor
-// (GET /marketplace/api/espacos). Busca por nome/bairro/cidade/loja, filtros
-// de cidade/UF, tipo e disponibilidade, e ordem — tudo no endereço
-// (?q=&cidade=&uf=&tipo=&disponibilidade=&ordem=): o link compartilhado abre
-// filtrado.
+// (GET /marketplace/api/espacos). Busca por nome/categoria/bairro/cidade/loja,
+// filtros de cidade/UF, tipo, categoria (as criadas pelas lojas, migration
+// 130) e disponibilidade, e ordem — tudo no endereço
+// (?q=&cidade=&uf=&tipo=&categoria=&disponibilidade=&ordem=): o link
+// compartilhado abre filtrado.
 (() => {
   const V = window.VITRINE;
   const $ = (id) => document.getElementById(id);
@@ -37,6 +38,7 @@
       cidade,
       uf,
       tipo: $('filtroTipo').value,
+      categoria: $('filtroCategoria').value,
       disponibilidade: $('filtroDisp').value,
       ordem: $('filtroOrdem').value,
     };
@@ -81,8 +83,22 @@
   fetch(`${API_BASE_URL}/marketplace/api/filtros`)
     .then((r) => (r.ok ? r.json() : { cidades: [], tipos: [] }))
     .catch(() => ({ cidades: [], tipos: [] }))
-    .then(({ cidades = [] }) => {
+    .then(({ cidades = [], categorias = [] }) => {
       algumEspaco = cidades.length > 0;
+      $('filtroCategoria').insertAdjacentHTML(
+        'beforeend',
+        categorias.map((c) => `<option value="${esc(c.nome)}">${esc(c.nome)} (${c.total})</option>`).join(''),
+      );
+      if (pedido.categoria) $('filtroCategoria').value = pedido.categoria;
+      if ($('filtroCategoria').selectedIndex < 0) {
+        // Categoria do link que não existe mais (ou com outra grafia): uma
+        // opção com o pedido, para o filtro continuar valendo e aparecer.
+        $('filtroCategoria').insertAdjacentHTML(
+          'beforeend',
+          `<option value="${esc(pedido.categoria)}">${esc(pedido.categoria)}</option>`,
+        );
+        $('filtroCategoria').value = pedido.categoria;
+      }
       $('filtroCidade').insertAdjacentHTML(
         'beforeend',
         cidades
@@ -101,7 +117,7 @@
     clearTimeout(espera);
     espera = setTimeout(carregar, 300);
   });
-  for (const id of ['filtroCidade', 'filtroTipo', 'filtroDisp', 'filtroOrdem'])
+  for (const id of ['filtroCidade', 'filtroTipo', 'filtroCategoria', 'filtroDisp', 'filtroOrdem'])
     $(id).addEventListener('change', carregar);
   form.addEventListener('submit', (ev) => {
     ev.preventDefault();

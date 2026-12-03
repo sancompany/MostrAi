@@ -29,6 +29,7 @@ const PREFIXOS = [
   '/loja',
   '/anunciante/minha-loja',
   '/anunciante/criar-loja',
+  '/anunciante/api/minha-loja',
 ];
 const coberto = (p) => PREFIXOS.some((x) => p === x || p.startsWith(`${x}/`));
 
@@ -192,6 +193,15 @@ router.post('/admin/lojas/assinaturas/:id/cancelar', async (req, res) => {
   if (rows[0]) await pararCobrancaNoCartao(rows[0].loja_id, autor(req), 'assinatura cancelada pela Mostraí');
   res.json(await repo.cancelarAssinatura(assinaturaId, req.body?.motivo, autor(req)));
 });
+// Categorias de uma loja (migration 130): o Admin vê, renomeia e exclui uma
+// categoria imprópria — a categoria não passa pela curadoria prévia.
+router.get('/admin/lojas/:id/categorias', async (req, res) => res.json(await repo.listarCategorias(id(req.params.id))));
+router.patch('/admin/lojas/:id/categorias/:categoria', async (req, res) =>
+  res.json(await repo.atualizarCategoria(id(req.params.id), id(req.params.categoria), req.body || {}, autor(req))),
+);
+router.delete('/admin/lojas/:id/categorias/:categoria', async (req, res) =>
+  res.json(await repo.removerCategoria(id(req.params.id), id(req.params.categoria), autor(req))),
+);
 router.get('/admin/lojas/:id/contatos', async (req, res) => res.json(await repo.contatosDaLoja(id(req.params.id))));
 // Moderação: bloquear tira da vitrine e trava a republicação pela dona;
 // liberar destrava (o espaço segue pausado até ela publicar).
@@ -308,6 +318,26 @@ router.post('/conta/loja/espacos/:espaco/foto', dona, receberImagem, async (req,
     ),
   ),
 );
+// Categorias da própria loja (migration 130). Dois endereços para a mesma
+// rota: /conta/loja/* é o padrão do painel; /anunciante/api/minha-loja/* é o
+// nome pedido pelo dono (03/12/2026). Ler é livre (como a ficha); criar,
+// renomear, reordenar e excluir passam pelo gate de configuração.
+const CATEGORIAS = ['/conta/loja/categorias', '/anunciante/api/minha-loja/categorias'];
+const CATEGORIA = CATEGORIAS.map((p) => `${p}/:categoria`);
+router.get(CATEGORIAS, exigirDonaDaLoja, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({ limite: repo.LIMITE_CATEGORIAS, categorias: await repo.listarCategorias(req.lojaId) });
+});
+router.post(CATEGORIAS, dona, async (req, res) =>
+  res.status(201).json(await repo.criarCategoria(req.lojaId, req.body || {}, autorDaConta(req))),
+);
+router.patch(CATEGORIA, dona, async (req, res) =>
+  res.json(await repo.atualizarCategoria(req.lojaId, id(req.params.categoria), req.body || {}, autorDaConta(req))),
+);
+router.delete(CATEGORIA, dona, async (req, res) =>
+  res.json(await repo.removerCategoria(req.lojaId, id(req.params.categoria), autorDaConta(req))),
+);
+
 // Formatos/pacotes de exibição do espaço.
 router.post('/conta/loja/espacos/:espaco/formatos', dona, async (req, res) =>
   res.status(201).json(await repo.criarFormato(req.lojaId, id(req.params.espaco), req.body || {}, autorDaConta(req))),
@@ -391,6 +421,7 @@ router.get('/marketplace/api/espacos', async (req, res) => {
       disponibilidade: q.disponibilidade || null,
       q: q.q || null,
       ordem: q.ordem || null,
+      categoria: q.categoria || null,
     }),
   );
 });

@@ -86,6 +86,12 @@
   // duração/horários em resumo, preço médio (ou "Sob consulta"),
   // disponibilidade, estrelas e a identidade da loja (logo, nome, selo). O
   // card inteiro leva à página do ponto, onde mora o resto.
+  // Categoria criada pela loja (migration 130): um selo no card e na página do
+  // ponto. Texto da loja — sempre escapado.
+  function seloCategoria(c) {
+    return c?.nome ? `<span class="badge selo-categoria">${esc(c.nome)}</span>` : '';
+  }
+
   function cartao(e) {
     const href = linkDoEspaco(e.loja_slug, e.slug);
     const local = [e.bairro, e.cidade && e.uf ? `${e.cidade}/${e.uf}` : e.cidade].filter(Boolean).join(', ');
@@ -93,6 +99,7 @@
     return `<article class="ponto-card espaco-card espaco-card-enxuto">
       <a class="espaco-card-link" href="${href}" aria-label="${esc(`${e.nome}${e.loja_nome ? `, de ${e.loja_nome}` : ''}`)}">
         <div class="ponto-card-media">${foto(e.foto_url, e.nome)}${logoDaLoja(e.loja_logo, e.loja_nome)}</div>
+        ${e.categoria?.nome ? `<p class="espaco-card-categoria">${seloCategoria(e.categoria)}</p>` : ''}
         <h4>${esc(e.nome)}</h4>
         ${local ? `<p class="espaco-card-local">📍 ${esc(local)}</p>` : ''}
         ${exibicao ? `<p class="espaco-card-exibicao">⏱ ${esc(exibicao)}</p>` : ''}
@@ -245,6 +252,7 @@
     cartaoDePlano,
     linkWhatsapp,
     seloDoPlano,
+    seloCategoria,
     TIPOS,
     PERIODO,
     DISPONIBILIDADE,

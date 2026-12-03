@@ -449,6 +449,8 @@ test('card: foto, nome, localização, duração/horários, preço médio, dispo
   assert.deepStrictEqual(Object.keys(card).sort(), [
     'avaliacoes_total',
     'bairro',
+    // Categoria criada pela loja (migration 130): { nome, slug } ou null.
+    'categoria',
     'cidade',
     'disponibilidade',
     'duracao_anuncio',

@@ -92,15 +92,46 @@
       msg: $('msgCompartilhar'),
     });
     const espacos = l.espacos || [];
-    $('espacos').innerHTML = espacos.length
-      ? espacos
-          .map((e) =>
-            previa && e.status_espaco && e.status_espaco !== 'publicado'
-              ? V.cartao(e).replace('<h4>', '<p class="badge badge-pendente u-m-0">Ainda não publicado</p><h4>')
-              : V.cartao(e),
-          )
-          .join('')
-      : '<p class="empty-state">Esta loja ainda não publicou espaços. Mande uma mensagem pelo formulário abaixo.</p>';
+    const cartaoDaPagina = (e) =>
+      previa && e.status_espaco && e.status_espaco !== 'publicado'
+        ? V.cartao(e).replace('<h4>', '<p class="badge badge-pendente u-m-0">Ainda não publicado</p><h4>')
+        : V.cartao(e);
+    // Categorias criadas pela loja (migration 130): pílulas "Todos" + as que
+    // têm espaço. A escolha fica no endereço (#categoria=<slug>) para o link
+    // compartilhado abrir filtrado.
+    const categorias = Array.isArray(l.categorias) ? l.categorias : [];
+    const desenharEspacos = (slugCategoria) => {
+      const lista = slugCategoria ? espacos.filter((e) => e.categoria?.slug === slugCategoria) : espacos;
+      $('espacos').innerHTML = lista.length
+        ? lista.map(cartaoDaPagina).join('')
+        : '<p class="empty-state">Esta loja ainda não publicou espaços. Mande uma mensagem pelo formulário abaixo.</p>';
+      for (const b of $('filtroCategorias').querySelectorAll('button')) {
+        b.setAttribute('aria-pressed', String((b.dataset.categoria || '') === (slugCategoria || '')));
+      }
+    };
+    if (categorias.length) {
+      $('filtroCategorias').innerHTML = [
+        `<button type="button" data-categoria="">Todos <span>${espacos.length}</span></button>`,
+        ...categorias.map(
+          (c) =>
+            `<button type="button" data-categoria="${esc(c.slug)}">${esc(c.nome)} <span>${esc(c.total)}</span></button>`,
+        ),
+      ].join('');
+      $('filtroCategorias').hidden = false;
+      $('filtroCategorias').addEventListener('click', (ev) => {
+        const b = ev.target.closest('button[data-categoria]');
+        if (!b) return;
+        const escolhida = b.dataset.categoria;
+        history.replaceState(
+          null,
+          '',
+          escolhida ? `#categoria=${encodeURIComponent(escolhida)}` : window.location.pathname + window.location.search,
+        );
+        desenharEspacos(escolhida);
+      });
+    }
+    const pedida = new URLSearchParams(window.location.hash.slice(1)).get('categoria');
+    desenharEspacos(categorias.some((c) => c.slug === pedida) ? pedida : '');
     selEspaco.insertAdjacentHTML(
       'beforeend',
       espacos.map((e) => `<option value="${esc(e.slug)}">${esc(e.nome)}</option>`).join(''),

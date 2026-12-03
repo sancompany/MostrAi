@@ -113,11 +113,11 @@ Tipos usados:
 - **Onde:** `marketplace.html` + `marketplace.page.js`.
 - **Exibe:**
   - o título "Espaços de publicidade, direto com quem tem";
-  - os filtros: Buscar, Cidade (só as cidades com espaço na vitrine), Tipo de mídia, Disponibilidade (Qualquer, Com vaga, Só disponíveis, Parcialmente lotado, Temporariamente indisponível, Indisponível) e Ordenar (Mais recentes, Melhor avaliados, Cidade A–Z);
+  - os filtros: Buscar (nome do espaço, categoria, bairro, cidade ou loja), Cidade (só as cidades com espaço na vitrine), Tipo de mídia, Categoria (as criadas pelas lojas, juntas pelo nome, só as que têm espaço na vitrine — migration 130), Disponibilidade (Qualquer, Com vaga, Só disponíveis, Parcialmente lotado, Temporariamente indisponível, Indisponível) e Ordenar (Mais recentes, Melhor avaliados, Cidade A–Z);
   - a contagem;
-  - os cards enxutos (foto, logo da loja, nome, estrelas, selo de disponibilidade e o selo do plano — "✓ Verificada" no Essencial, "★ Pro" no Pro).
+  - os cards enxutos (foto, logo da loja, o selo da categoria criada pela loja, nome, estrelas, selo de disponibilidade e o selo do plano — "✓ Verificada" no Essencial, "★ Pro" no Pro).
 - **Ordem:** o destaque do plano da loja vem antes do critério escolhido (Pro → Essencial → Start → sem plano).
-- **Endereço:** os filtros vão para o endereço (`?q=&cidade=&uf=&tipo=&disponibilidade=&ordem=`, via `history.replaceState`). A busca espera 300 ms de digitação.
+- **Endereço:** os filtros vão para o endereço (`?q=&cidade=&uf=&tipo=&categoria=&disponibilidade=&ordem=`, via `history.replaceState`). A busca espera 300 ms de digitação.
 - **Estados:**
   - "Carregando os espaços...";
   - **V1a vazia** — "Ainda não há espaços no Marketplace", com o link "Crie a sua loja";
@@ -136,7 +136,7 @@ Tipos usados:
   - os botões "Compartilhar a loja" e "Copiar link";
   - "Onde fica" (endereço e "Ver no mapa" → E7), "Horário de funcionamento" (com os horários especiais) e "Redes e site" (só links `http(s)`);
   - a galeria (até 8 fotos);
-  - "Espaços disponíveis" (cards);
+  - "Espaços disponíveis" (cards, cada um com o selo da categoria), com as **pílulas de categoria** em cima quando a loja tem categoria com espaço publicado: "Todos (N)" e cada categoria com a contagem, na ordem da loja; a escolhida fica marcada (`aria-pressed`) e vai para o endereço (`#categoria=<slug>`), e o link compartilhado abre filtrado;
   - a seção "Peça um orçamento" (V2f).
 - **Estados:**
   - "Esta loja ainda não publicou espaços. Mande uma mensagem pelo formulário abaixo.";
@@ -161,7 +161,7 @@ Tipos usados:
 - **Onde:** `espaco.html` + `espaco.page.js`. O título e as tags `og:` saem no HTML.
 - **Exibe:**
   - a migalha "Marketplace › <loja>";
-  - foto com a logo da loja, tipo, nome, estrelas e selo de disponibilidade, onde fica, medidas e fluxo;
+  - foto com a logo da loja, tipo, nome, o selo da categoria criada pela loja, estrelas e selo de disponibilidade, onde fica, medidas e fluxo;
   - as ações: mapa (E7), "Tenho interesse" (âncora `#secaoContato`), "Compartilhar", "Copiar link";
   - "Sobre o espaço";
   - "Formatos de exibição", cada um com "Quero este", que escolhe o formato no pedido e rola até ele;
@@ -317,6 +317,7 @@ havia V4 previsto; o 404 passou a ser V4.)
 **D10 · Janela do espaço ("Novo espaço" ou "Editar")** — janela `#dlgEspaco`.
 - **Campos:**
   - nome, tipo, endereço do espaço (só ao criar), descrição;
+  - **categoria** (as da loja, mais "Sem categoria") e o atalho "Criar categoria agora" — cria pelo `POST /conta/loja/categorias` e já deixa escolhida, sem perder o resto do que foi preenchido (Enter no campo cria a categoria, não salva o ponto). Trocar a categoria não manda o espaço de volta para a aprovação;
   - disponibilidade, benefícios (um por linha, até 12);
   - endereço, bairro, cidade, UF;
   - latitude e longitude (opcionais);
@@ -356,7 +357,7 @@ havia V4 previsto; o 404 passou a ser V4.)
   - "Nome, logo, banner, telefone, WhatsApp, e-mail e o endereço da página passam por uma revisão rápida da Mostraí antes de aparecer na vitrine."
 - **01 Identidade:** nome da loja e descrição; "Trocar logo" e "Trocar banner" (arquivo JPG/PNG/WebP até 5 MB, regravado sem EXIF; `POST /conta/loja/logo` e `/conta/loja/banner`).
 - **02 Informações comerciais:** categoria e subcategoria, endereço, cidade/UF, latitude e longitude (com "Ver no mapa"), telefone, WhatsApp, e-mail, horário de funcionamento, horários especiais, Instagram, Facebook, TikTok e site. Os "Dados cadastrais" (razão social e CNPJ/CPF) ficam aqui, editáveis **só em rascunho**.
-- **03 Conteúdo & galeria:** a galeria (até 8 fotos; "Adicionar foto" → `POST /conta/loja/galeria`; "Remover" → `DELETE /conta/loja/galeria`) e o uso do plano — "2/3 pontos ativos · plano Start" (sem limite: "N pontos ativos · ilimitado"), em vermelho quando cheio — com o atalho "Gerenciar os espaços (pontos)" → D9.
+- **03 Conteúdo & produtos:** a seção **"Categorias da minha loja"** (migration 130): campo "Nova categoria" (exemplo "Painel de LED, Outdoor beira de pista, Lona...") com "Criar categoria" (`POST /conta/loja/categorias`; desligado com 30), e a lista das categorias com quantos pontos cada uma tem, "↑"/"↓" (reordena — é a ordem das pílulas na página da loja), "Renomear" (campo no lugar do nome, "Salvar"/"Cancelar" → `PATCH`) e "Excluir" (confirmação: "Os N pontos dela continuam cadastrados, só que sem categoria. Nenhum ponto é apagado." → `DELETE`; a resposta diz quantos ficaram sem categoria). A galeria (até 8 fotos; "Adicionar foto" → `POST /conta/loja/galeria`; "Remover" → `DELETE /conta/loja/galeria`) e o uso do plano — "2/3 pontos ativos · plano Start" (sem limite: "N pontos ativos · ilimitado"), em vermelho quando cheio — com o atalho "Gerenciar os espaços (pontos)" → D9.
 - **04 Personalização & SEO:** endereço da página (`/loja/<slug>`), cor principal e secundária, título e descrição para o Google (contadores de 70 e 160).
 - **05 Publicação & plano:** status da loja, visibilidade (pública em `/loja/<slug>` ou fora da vitrine), modalidade, plano (nome, selo e limite), pontos ativos, os planos disponíveis, "Ver página pública" (só na vitrine) e "Pré-visualizar página" (também no topo da seção).
 - **Retornos:** "Salvo." / "Salvo. … vai para a revisão da Mostraí…"; "Logo/banner enviado para a revisão da Mostraí…"; erros do servidor na aba (endereço inválido, rede de outro domínio, cor fora de `#RRGGBB`, latitude sem longitude, endereço da página já usado, galeria cheia).

@@ -724,7 +724,11 @@ async function ficha(lojaId, agora = new Date()) {
   const [assinatura, conta, espacos, contatos] = await Promise.all([
     assinaturaAtiva(loja.id),
     contaDaLoja(loja),
-    pool.query('SELECT * FROM lojas_espacos WHERE loja_id = $1 ORDER BY ordem, id', [loja.id]),
+    pool.query(
+      `SELECT e.*, CASE WHEN c.id IS NULL THEN NULL ELSE json_build_object('id', c.id, 'nome', c.nome, 'slug', c.slug) END AS categoria
+         FROM lojas_espacos e ${JOIN_CATEGORIA} WHERE e.loja_id = $1 ORDER BY e.ordem, e.id`,
+      [loja.id],
+    ),
     pool.query(
       'SELECT count(*)::int AS total, count(*) FILTER (WHERE lido_em IS NULL)::int AS novos FROM lojas_contatos WHERE loja_id = $1',
       [loja.id],
@@ -737,6 +741,7 @@ async function ficha(lojaId, agora = new Date()) {
     condicoes: condicoesDe(loja, assinatura),
     assinatura,
     espacos: espacos.rows.map((e) => ({ ...e, formatos: formatos.get(e.id) || [] })),
+    categorias: await listarCategorias(loja.id),
     contatos: contatos.rows[0],
     plano: await planoDaLoja(loja.id),
     cobranca: resumoDaCobranca(loja, assinatura, agora),
@@ -1278,13 +1283,15 @@ async function criarEspaco(lojaId, dados, autor) {
   const e = lerEspaco(dados);
   const enviar = dados.status === 'publicado' || dados.status === 'pendente_aprovacao';
   const status = enviar ? 'pendente_aprovacao' : 'rascunho';
-  const colunas = Object.keys(e);
   const criado = await emTransacao(async (db) => {
     // Limite do plano (migration 128): a linha da loja travada segura dois
     // cadastros ao mesmo tempo de passarem juntos do limite.
     const { rows: loja } = await db.query('SELECT id FROM lojas WHERE id = $1 FOR UPDATE', [lojaId]);
     if (!loja[0]) throw new ErroLoja('loja não encontrada', 404);
     await conferirLimiteDeEspacos(db, lojaId);
+    // Categoria (migration 130): opcional, e só da própria loja.
+    if (dados.categoria_id !== undefined) e.categoria_id = await categoriaDaLoja(db, lojaId, dados.categoria_id);
+    const colunas = Object.keys(e);
     try {
       const { rows } = await db.query(
         `INSERT INTO lojas_espacos (loja_id, slug, status, enviado_em, ${colunas.join(', ')})
@@ -1292,7 +1299,7 @@ async function criarEspaco(lojaId, dados, autor) {
         [lojaId, s, status, ...colunas.map((c) => e[c])],
       );
       await registrarEvento(db, lojaId, 'espaco_criado', { espaco_id: rows[0].id, slug: s, status }, autor);
-      return rows[0];
+      return { ...rows[0], categoria: await categoriaDoEspaco(db, rows[0].categoria_id) };
     } catch (err) {
       if (unicoViolado(err)) throw new ErroLoja('a loja já tem um espaço com esse endereço', 409);
       if (err.code === '23514') throw new ErroLoja('dados do espaço inválidos');
@@ -1316,7 +1323,9 @@ async function atualizarEspaco(lojaId, espacoId, dados, autor) {
   if (pedido !== undefined && !STATUS_DA_DONA.includes(pedido)) {
     throw new ErroLoja(`status: ${STATUS_DA_DONA.join(', ')}`);
   }
-  if (!Object.keys(e).length && pedido === undefined) throw new ErroLoja('nada para alterar');
+  if (!Object.keys(e).length && pedido === undefined && dados.categoria_id === undefined) {
+    throw new ErroLoja('nada para alterar');
+  }
   const r = await emTransacao(async (db) => {
     // A loja primeiro (mesma ordem de trava de criarEspaco): sair do arquivo
     // conta no limite de espaços do plano.
@@ -1330,6 +1339,9 @@ async function atualizarEspaco(lojaId, espacoId, dados, autor) {
     if (atual.status === 'arquivado' && pedido !== undefined && pedido !== 'arquivado') {
       await conferirLimiteDeEspacos(db, lojaId);
     }
+    // Categoria (migration 130): da própria loja, e NÃO é campo crítico — é a
+    // organização da loja, não o que o Admin aprovou.
+    if (dados.categoria_id !== undefined) e.categoria_id = await categoriaDaLoja(db, lojaId, dados.categoria_id);
     const criticos = CAMPOS_CRITICOS.filter((c) => c in e && !mesmoValor(c, e[c], atual[c]));
     let status = atual.status;
     let aprovado = atual.aprovado_em;
@@ -1395,7 +1407,11 @@ async function atualizarEspaco(lojaId, espacoId, dados, autor) {
         autor,
       );
     }
-    return { ...rows[0], revisao_exigida: revisaoExigida };
+    return {
+      ...rows[0],
+      categoria: await categoriaDoEspaco(db, rows[0].categoria_id),
+      revisao_exigida: revisaoExigida,
+    };
   });
   // Envio, reenvio ou edição crítica que devolveu o espaço à fila: o Admin sabe.
   await avisos.avisarEspacoNaFila(espacoId);
@@ -1857,6 +1873,174 @@ async function removerFormato(lojaId, formatoId, autor) {
 }
 
 // ------------------------------------------------------------------ vitrine
+// ------------------------------------------------------------------ categorias da loja
+// Migration 130 (pedido do dono de 03/12/2026): cada loja cria as próprias
+// categorias para organizar os pontos ("Painel de LED", "Outdoor beira de
+// pista", "Lona"...). O `tipo` do espaço continua sendo do sistema (filtro
+// comum da vitrine); a categoria é da loja. Não passa pela curadoria — como a
+// galeria —, mas o nome é texto limpo (sem HTML) e o Admin pode excluir uma
+// categoria imprópria. Excluir nunca apaga espaço: ele fica "Sem categoria".
+const LIMITE_CATEGORIAS = 30;
+
+function lerNomeDaCategoria(v) {
+  const t = String(v ?? '')
+    .replace(/\p{Cc}/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!t) throw new ErroLoja('nome da categoria é obrigatório');
+  if (/[<>]/.test(t)) throw new ErroLoja('nome da categoria: sem HTML — os sinais < e > não valem');
+  if (t.length < 2 || t.length > 60) throw new ErroLoja('nome da categoria: entre 2 e 60 caracteres');
+  return t;
+}
+function slugDaCategoria(nome) {
+  const s = nome
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60)
+    .replace(/-+$/g, '');
+  if (!s) throw new ErroLoja('nome da categoria: use letras ou números');
+  return s;
+}
+const ERRO_CATEGORIA_REPETIDA = () => new ErroLoja('a loja já tem uma categoria com esse nome', 409);
+
+// As categorias da loja, com quantos espaços cada uma tem (todos os que
+// apontam para ela — os que ficariam "Sem categoria" se ela fosse excluída).
+async function listarCategorias(lojaId, db = pool) {
+  const { rows } = await db.query(
+    `SELECT c.id, c.nome, c.slug, c.ordem, c.criado_em, c.atualizado_em,
+            (SELECT count(*)::int FROM lojas_espacos e WHERE e.categoria_id = c.id) AS total_espacos
+       FROM lojas_categorias c WHERE c.loja_id = $1 ORDER BY c.ordem, lower(c.nome), c.id`,
+    [lojaId],
+  );
+  return rows;
+}
+
+async function criarCategoria(lojaId, dados, autor) {
+  const nome = lerNomeDaCategoria(dados.nome);
+  const s = slugDaCategoria(nome);
+  const ordemPedida = dados.ordem === undefined ? null : inteiro(dados.ordem, 'ordem', { min: 0, max: 10000 });
+  return emTransacao(async (db) => {
+    // A linha da loja travada: duas criações ao mesmo tempo não passam juntas do limite.
+    const { rows: loja } = await db.query('SELECT id FROM lojas WHERE id = $1 FOR UPDATE', [lojaId]);
+    if (!loja[0]) throw new ErroLoja('loja não encontrada', 404);
+    const { rows: conta } = await db.query(
+      'SELECT count(*)::int AS total, COALESCE(max(ordem) + 1, 0) AS proxima FROM lojas_categorias WHERE loja_id = $1',
+      [lojaId],
+    );
+    if (conta[0].total >= LIMITE_CATEGORIAS) {
+      throw new ErroLoja(`até ${LIMITE_CATEGORIAS} categorias por loja — exclua uma antes de criar outra`, 409);
+    }
+    const ordem = ordemPedida ?? Math.min(conta[0].proxima, 10000);
+    try {
+      const { rows } = await db.query(
+        `INSERT INTO lojas_categorias (loja_id, nome, slug, ordem) VALUES ($1, $2, $3, $4)
+         RETURNING id, nome, slug, ordem, criado_em, atualizado_em`,
+        [lojaId, nome, s, ordem],
+      );
+      await registrarEvento(db, lojaId, 'categoria_criada', { categoria_id: rows[0].id, nome }, autor);
+      return { ...rows[0], total_espacos: 0 };
+    } catch (err) {
+      if (unicoViolado(err)) throw ERRO_CATEGORIA_REPETIDA();
+      throw err;
+    }
+  });
+}
+
+// Renomear e/ou reordenar. Só a categoria da própria loja (outra loja = 404).
+async function atualizarCategoria(lojaId, categoriaId, dados, autor) {
+  const mudanca = {};
+  if (dados.nome !== undefined) {
+    mudanca.nome = lerNomeDaCategoria(dados.nome);
+    mudanca.slug = slugDaCategoria(mudanca.nome);
+  }
+  if (dados.ordem !== undefined) mudanca.ordem = inteiro(dados.ordem, 'ordem', { min: 0, max: 10000, padrao: 0 });
+  const campos = Object.keys(mudanca);
+  if (!campos.length) throw new ErroLoja('nada para alterar (nome ou ordem)');
+  return emTransacao(async (db) => {
+    try {
+      const { rows } = await db.query(
+        `UPDATE lojas_categorias SET ${campos.map((c, i) => `${c} = $${i + 3}`).join(', ')}, atualizado_em = now()
+          WHERE id = $1 AND loja_id = $2 RETURNING id, nome, slug, ordem, criado_em, atualizado_em`,
+        [categoriaId, lojaId, ...campos.map((c) => mudanca[c])],
+      );
+      if (!rows[0]) throw new ErroLoja('categoria não encontrada', 404);
+      await registrarEvento(db, lojaId, 'categoria_editada', { categoria_id: categoriaId, campos }, autor);
+      const { rows: n } = await db.query('SELECT count(*)::int AS total FROM lojas_espacos WHERE categoria_id = $1', [
+        categoriaId,
+      ]);
+      return { ...rows[0], total_espacos: n[0].total };
+    } catch (err) {
+      if (unicoViolado(err)) throw ERRO_CATEGORIA_REPETIDA();
+      throw err;
+    }
+  });
+}
+
+// Excluir: os espaços ficam, "Sem categoria" (ON DELETE SET NULL da
+// migration 130). A resposta diz quantos ficaram sem categoria.
+async function removerCategoria(lojaId, categoriaId, autor) {
+  return emTransacao(async (db) => {
+    const { rows } = await db.query('SELECT id, nome FROM lojas_categorias WHERE id = $1 AND loja_id = $2 FOR UPDATE', [
+      categoriaId,
+      lojaId,
+    ]);
+    if (!rows[0]) throw new ErroLoja('categoria não encontrada', 404);
+    const { rows: n } = await db.query('SELECT count(*)::int AS total FROM lojas_espacos WHERE categoria_id = $1', [
+      categoriaId,
+    ]);
+    await db.query('DELETE FROM lojas_categorias WHERE id = $1 AND loja_id = $2', [categoriaId, lojaId]);
+    await registrarEvento(
+      db,
+      lojaId,
+      'categoria_excluida',
+      { categoria_id: categoriaId, nome: rows[0].nome, espacos_sem_categoria: n[0].total },
+      autor,
+    );
+    return { removida: true, id: categoriaId, espacos_sem_categoria: n[0].total };
+  });
+}
+
+// O `categoria_id` que veio no corpo do espaço: vazio = "Sem categoria";
+// senão, precisa ser categoria da MESMA loja (o banco confere de novo pela
+// chave composta). Travada para leitura: não some no meio do cadastro.
+async function categoriaDaLoja(db, lojaId, v) {
+  if (v === null || v === '') return null;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n <= 0 || n > 2147483647) throw new ErroLoja('categoria inválida');
+  const { rows } = await db.query('SELECT id FROM lojas_categorias WHERE id = $1 AND loja_id = $2 FOR SHARE', [
+    n,
+    lojaId,
+  ]);
+  if (!rows[0]) throw new ErroLoja('categoria não encontrada nesta loja');
+  return n;
+}
+// A categoria de um espaço como objeto ({ id, nome, slug }) ou null.
+async function categoriaDoEspaco(db, categoriaId) {
+  if (!categoriaId) return null;
+  const { rows } = await db.query('SELECT id, nome, slug FROM lojas_categorias WHERE id = $1', [categoriaId]);
+  return rows[0] || null;
+}
+
+// A categoria nas consultas públicas: o JOIN e o objeto (nome e slug, sem id).
+const JOIN_CATEGORIA = 'LEFT JOIN lojas_categorias c ON c.id = e.categoria_id';
+const CATEGORIA_PUBLICA = `CASE WHEN c.id IS NULL THEN NULL
+  ELSE json_build_object('nome', c.nome, 'slug', c.slug) END AS categoria`;
+
+// As categorias que aparecem como filtro na página da loja: só as que têm
+// espaço na lista mostrada, na ordem da loja, com a contagem.
+async function categoriasComEspacos(lojaId, espacos, db = pool) {
+  const { rows } = await db.query(
+    'SELECT nome, slug FROM lojas_categorias WHERE loja_id = $1 ORDER BY ordem, lower(nome), id',
+    [lojaId],
+  );
+  return rows
+    .map((c) => ({ ...c, total: espacos.filter((e) => e.categoria?.slug === c.slug).length }))
+    .filter((c) => c.total > 0);
+}
+
 // O que a vitrine mostra de uma loja e de um espaço: nada de documento,
 // razão social, conta, assinatura ou valores do contrato.
 // Nível de destaque da loja na vitrine: o do contrato em curso (0 sem
@@ -1925,7 +2109,15 @@ const COM_VAGA = ['disponivel', 'parcialmente_lotado'];
 const curinga = (t) => `%${String(t).replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
 
 async function vitrine(
-  { cidade = null, uf: ufFiltro = null, tipo = null, disponibilidade = null, q = null, ordem = null } = {},
+  {
+    cidade = null,
+    uf: ufFiltro = null,
+    tipo = null,
+    disponibilidade = null,
+    q = null,
+    ordem = null,
+    categoria = null,
+  } = {},
   agora = new Date(),
 ) {
   const hoje = hojeComercial(agora);
@@ -1938,20 +2130,25 @@ async function vitrine(
   const ordemSql = ORDENS_VITRINE[ordem || 'recentes'];
   if (!ordemSql) throw new ErroLoja(`ordem: ${Object.keys(ORDENS_VITRINE).join(', ')}`);
   const busca = texto(q, 'busca', { max: 80 });
+  // Categoria criada pelas lojas (migration 130): pelo NOME, sem distinguir
+  // maiúscula — "Outdoor de lona" de duas lojas é o mesmo filtro.
+  const cat = texto(categoria, 'categoria', { max: 60 });
   const disp = !disponibilidade ? null : disponibilidade === 'com_vaga' ? COM_VAGA : [disponibilidade];
   const { rows } = await pool.query(
-    `SELECT ${ESPACO_CARTAO}, l.slug AS loja_slug, l.nome AS loja_nome, l.logo_url AS loja_logo,
+    `SELECT ${ESPACO_CARTAO}, ${CATEGORIA_PUBLICA}, l.slug AS loja_slug, l.nome AS loja_nome, l.logo_url AS loja_logo,
             ${DESTAQUE_SQL('l')} AS loja_destaque
-       FROM lojas_espacos e JOIN lojas l ON l.id = e.loja_id
+       FROM lojas_espacos e JOIN lojas l ON l.id = e.loja_id ${JOIN_CATEGORIA}
       WHERE e.status = 'publicado' AND e.bloqueado_admin_em IS NULL AND ${visivelSql('l', '$1')}
         AND ($2::text IS NULL OR lower(e.cidade) = lower($2))
         AND ($3::text IS NULL OR e.tipo = $3)
         AND ($4::text IS NULL OR e.uf = $4)
         AND ($5::text[] IS NULL OR e.disponibilidade = ANY($5))
-        AND ($6::text IS NULL OR e.nome ILIKE $6 OR e.bairro ILIKE $6 OR e.cidade ILIKE $6 OR l.nome ILIKE $6)
+        AND ($6::text IS NULL OR e.nome ILIKE $6 OR e.bairro ILIKE $6 OR e.cidade ILIKE $6 OR l.nome ILIKE $6
+             OR c.nome ILIKE $6)
+        AND ($7::text IS NULL OR lower(c.nome) = lower($7))
       ORDER BY loja_destaque DESC, ${ordemSql}
       LIMIT 500`,
-    [hoje, c, tipo || null, u, disp, busca ? curinga(busca) : null],
+    [hoje, c, tipo || null, u, disp, busca ? curinga(busca) : null, cat],
   );
   // Plano da loja antes do critério escolhido (Pro → Essencial → Start → sem plano).
   return rows.map((r) => {
@@ -1969,16 +2166,22 @@ async function vitrine(
 // quantos espaços, e os tipos com espaço).
 async function filtrosDaVitrine(agora = new Date()) {
   const hoje = hojeComercial(agora);
-  const base = `FROM lojas_espacos e JOIN lojas l ON l.id = e.loja_id
+  const base = `FROM lojas_espacos e JOIN lojas l ON l.id = e.loja_id ${JOIN_CATEGORIA}
      WHERE e.status = 'publicado' AND e.bloqueado_admin_em IS NULL AND ${visivelSql('l', '$1')}`;
-  const [cidades, tipos] = await Promise.all([
+  const [cidades, tipos, categorias] = await Promise.all([
     pool.query(
       `SELECT e.cidade, e.uf, count(*)::int AS total ${base} GROUP BY e.cidade, e.uf ORDER BY e.cidade, e.uf`,
       [hoje],
     ),
     pool.query(`SELECT e.tipo, count(*)::int AS total ${base} GROUP BY e.tipo ORDER BY e.tipo`, [hoje]),
+    // As categorias das lojas, juntas pelo nome (sem distinguir maiúscula).
+    pool.query(
+      `SELECT min(c.nome) AS nome, count(*)::int AS total ${base} AND c.id IS NOT NULL
+        GROUP BY lower(c.nome) ORDER BY total DESC, lower(min(c.nome)) LIMIT 60`,
+      [hoje],
+    ),
   ]);
-  return { cidades: cidades.rows, tipos: tipos.rows };
+  return { cidades: cidades.rows, tipos: tipos.rows, categorias: categorias.rows };
 }
 
 // As lojas na vitrine hoje, para o sitemap (só o endereço público).
@@ -2006,7 +2209,7 @@ async function lojaPublica(slugLoja, agora = new Date()) {
   const loja = await lojaVisivel(slugLoja, agora);
   if (!loja) return null;
   const { rows: espacos } = await pool.query(
-    `SELECT ${ESPACO_CARTAO} FROM lojas_espacos e
+    `SELECT ${ESPACO_CARTAO}, ${CATEGORIA_PUBLICA} FROM lojas_espacos e ${JOIN_CATEGORIA}
       WHERE e.loja_id = $1 AND e.status = 'publicado' AND e.bloqueado_admin_em IS NULL ORDER BY e.ordem, e.id`,
     [loja.id],
   );
@@ -2014,6 +2217,9 @@ async function lojaPublica(slugLoja, agora = new Date()) {
   return {
     ...lojaParaPublico(publica),
     avaliacao: await avaliacaoDaLoja(loja.id),
+    // Os filtros da página (pílulas "Todos", "Painel de LED"...): só as
+    // categorias com espaço na vitrine.
+    categorias: await categoriasComEspacos(loja.id, espacos),
     espacos: espacos.map((e) => cartaoDoEspaco({ ...e, loja_slug: loja.slug, loja_logo: loja.logo_url })),
   };
 }
@@ -2051,7 +2257,7 @@ async function previaDaDona(lojaId) {
   const comPedido = { ...publica };
   for (const c of [...CAMPOS_PERFIL_CURADOS, ...IMAGENS_CURADAS]) if (c in pedido) comPedido[c] = pedido[c];
   const { rows: espacos } = await pool.query(
-    `SELECT ${ESPACO_CARTAO}, e.status AS status_espaco FROM lojas_espacos e
+    `SELECT ${ESPACO_CARTAO}, ${CATEGORIA_PUBLICA}, e.status AS status_espaco FROM lojas_espacos e ${JOIN_CATEGORIA}
       WHERE e.loja_id = $1 AND e.status <> 'arquivado' ORDER BY e.ordem, e.id`,
     [id],
   );
@@ -2060,6 +2266,7 @@ async function previaDaDona(lojaId) {
     previa: true,
     status_loja: status,
     em_revisao: Object.keys(pedido),
+    categorias: await categoriasComEspacos(id, espacos),
     espacos: espacos.map((e) => cartaoDoEspaco({ ...e, loja_slug: comPedido.slug, loja_logo: comPedido.logo_url })),
   };
 }
@@ -2071,7 +2278,7 @@ async function espacoPublico(slugLoja, slugEspaco, agora = new Date()) {
   const loja = await lojaVisivel(slugLoja, agora);
   if (!loja) return null;
   const { rows } = await pool.query(
-    `SELECT e.id, ${ESPACO_PUBLICO} FROM lojas_espacos e
+    `SELECT e.id, ${ESPACO_PUBLICO}, ${CATEGORIA_PUBLICA} FROM lojas_espacos e ${JOIN_CATEGORIA}
       WHERE e.loja_id = $1 AND e.slug = $2 AND e.status = 'publicado' AND e.bloqueado_admin_em IS NULL`,
     [loja.id, String(slugEspaco ?? '').toLowerCase()],
   );
@@ -2682,6 +2889,8 @@ async function anonimizarLojaDaConta(contaId, agora = new Date()) {
     // Métricas (só contadores) saem com a loja.
     await db.query('DELETE FROM lojas_metricas_dia WHERE loja_id = $1', [loja.id]);
     await db.query('DELETE FROM lojas_espacos WHERE loja_id = $1', [loja.id]);
+    // As categorias são texto da loja (migration 130): saem com os espaços.
+    await db.query('DELETE FROM lojas_categorias WHERE loja_id = $1', [loja.id]);
     const { rows: canceladas } = await db.query(
       `UPDATE assinaturas_loja SET status = 'cancelada', cancelada_em = now(), motivo_cancelamento = $2
         WHERE loja_id = $1 AND status = 'ativa'
@@ -2796,6 +3005,11 @@ function iniciarRetencao() {
 }
 
 module.exports = {
+  LIMITE_CATEGORIAS,
+  listarCategorias,
+  criarCategoria,
+  atualizarCategoria,
+  removerCategoria,
   removerFotoDoEspaco,
   LIMITE_FOTOS_ESPACO,
   registrarMetrica,

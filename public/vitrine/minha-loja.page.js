@@ -198,7 +198,7 @@
           <div class="ponto-card-media">${V.foto(e.foto_url, e.nome)}</div>
           <div class="espaco-selos"><span class="badge ${classe}">${rotulo}</span>${
             bloqueado ? '<span class="badge badge-err">Bloqueado pela Mostraí</span>' : ''
-          }</div>
+          }${V.seloCategoria(e.categoria)}</div>
           <h4>${esc(e.nome)}</h4>
           <p>${esc(V.TIPOS[e.tipo] || e.tipo)} · ${esc(V.onde(e))}</p>
           <div class="espaco-card-linha u-m-0">${V.estrelas({ nota: e.nota_media ?? 5, avaliacoes_total: e.avaliacoes_total, novo: !e.avaliacoes_total })}</div>
@@ -263,7 +263,7 @@
 
   // ------------------------------------------------------------ configuração em 5 abas
   // Etapa 1 de refinamento (migration 128): 01 Identidade, 02 Informações
-  // comerciais, 03 Conteúdo & galeria, 04 Personalização & SEO e 05 Publicação
+  // comerciais, 03 Conteúdo & produtos, 04 Personalização & SEO e 05 Publicação
   // & plano. Cada aba salva só os próprios campos (PATCH /conta/loja).
   // Curadoria do perfil (migration 127): na loja aprovada, nome, logo, banner,
   // telefone, WhatsApp, e-mail e o endereço da página passam pela revisão da
@@ -610,6 +610,7 @@
       LOJA = loja;
       desenharSituacao(loja);
       desenharEspacos(loja.espacos || []);
+      desenharCategorias(loja.categorias || []);
       desenharContatos(contatos);
       desenharPerfil(loja);
       travarConfiguracao(loja.status);
@@ -646,6 +647,12 @@
     )) {
       if (travada) el.disabled = true;
     }
+    for (const el of document.querySelectorAll(
+      '#formCategoria input, #formCategoria button, #listaCategorias button',
+    )) {
+      if (travada) el.disabled = true;
+    }
+    configTravada = travada;
     $('avisoTrava').hidden = !travada;
     $('avisoTrava').textContent =
       status === 'aguardando_pagamento'
@@ -655,6 +662,146 @@
       $('listaEspacos').innerHTML = `<p class="empty-state">${esc($('avisoTrava').textContent)}</p>`;
     }
   }
+
+  // ------------------------------------------------------------ categorias da loja
+  // Migration 130: a loja cria as próprias categorias (aba 03). Criar,
+  // renomear, reordenar e excluir; excluir deixa os pontos "Sem categoria".
+  // O servidor confere tudo (nome limpo, sem repetir, até 30, só a própria
+  // loja) — aqui é só a tela.
+  let CATEGORIAS = [];
+  let renomeando = null;
+  let configTravada = false;
+  const pontosTexto = (n) => (n === 1 ? '1 ponto' : `${n} pontos`);
+
+  function preencherSeletorDeCategoria(selecionada = $('eCategoria').value) {
+    $('eCategoria').innerHTML = [
+      '<option value="">Sem categoria</option>',
+      ...CATEGORIAS.map((c) => `<option value="${esc(c.id)}">${esc(c.nome)}</option>`),
+    ].join('');
+    $('eCategoria').value = CATEGORIAS.some((c) => String(c.id) === String(selecionada)) ? String(selecionada) : '';
+  }
+
+  function desenharCategorias(lista) {
+    CATEGORIAS = lista;
+    preencherSeletorDeCategoria();
+    $('listaCategorias').innerHTML = lista.length
+      ? lista
+          .map((c, i) => {
+            if (renomeando === c.id) {
+              return `<li data-categoria="${esc(c.id)}">
+                <input id="renomear-${esc(c.id)}" maxlength="60" value="${esc(c.nome)}" autocomplete="off" aria-label="Novo nome de ${esc(c.nome)}">
+                <span class="categoria-acoes">
+                  <button type="button" class="btn primary mini" data-cat="salvar">Salvar</button>
+                  <button type="button" class="btn ghost mini" data-cat="cancelar">Cancelar</button>
+                </span></li>`;
+            }
+            return `<li data-categoria="${esc(c.id)}">
+              <span class="categoria-nome">${esc(c.nome)}</span>
+              <span class="badge badge-neutro">${esc(pontosTexto(c.total_espacos || 0))}</span>
+              <span class="categoria-acoes">
+                <button type="button" class="btn ghost mini" data-cat="subir" aria-label="Subir ${esc(c.nome)}"${i === 0 ? ' disabled' : ''}>↑</button>
+                <button type="button" class="btn ghost mini" data-cat="descer" aria-label="Descer ${esc(c.nome)}"${i === lista.length - 1 ? ' disabled' : ''}>↓</button>
+                <button type="button" class="btn ghost mini" data-cat="renomear">Renomear</button>
+                <button type="button" class="btn perigo-sutil mini" data-cat="excluir">Excluir</button>
+              </span></li>`;
+          })
+          .join('')
+      : '<li class="u-dim">Nenhuma categoria ainda. Crie a primeira acima — ela aparece no formulário de cada ponto.</li>';
+    const limite = Number($('limiteCategorias').textContent) || 30;
+    $('btnCriarCategoria').disabled = configTravada || lista.length >= limite;
+    if (configTravada) for (const b of $('listaCategorias').querySelectorAll('button')) b.disabled = true;
+  }
+
+  function avisoCategoria(texto, tipo = '') {
+    $('msgCategoria').textContent = texto;
+    $('msgCategoria').className = `form-msg ${tipo}`.trim();
+  }
+
+  async function criarCategoria(nome) {
+    const c = await api('/conta/loja/categorias', { method: 'POST', body: JSON.stringify({ nome }) });
+    desenharCategorias([...CATEGORIAS, c]);
+    return c;
+  }
+
+  $('formCategoria').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const nome = $('cNome').value.trim();
+    if (!nome) return avisoCategoria('Escreva o nome da categoria.', 'err');
+    avisoCategoria('Criando...');
+    try {
+      const c = await criarCategoria(nome);
+      $('cNome').value = '';
+      avisoCategoria(`Categoria "${c.nome}" criada. Escolha ela no formulário de cada ponto.`, 'ok');
+    } catch (err) {
+      avisoCategoria(V.frase(err.message), 'err');
+    }
+  });
+
+  $('listaCategorias').addEventListener('click', async (ev) => {
+    const b = ev.target.closest('button[data-cat]');
+    if (!b || b.disabled) return;
+    const li = b.closest('[data-categoria]');
+    const idCat = Number(li.dataset.categoria);
+    const c = CATEGORIAS.find((x) => x.id === idCat);
+    if (!c) return;
+    const acao = b.dataset.cat;
+    try {
+      if (acao === 'renomear' || acao === 'cancelar') {
+        renomeando = acao === 'renomear' ? idCat : null;
+        desenharCategorias(CATEGORIAS);
+        if (renomeando) $(`renomear-${idCat}`)?.focus();
+        return;
+      }
+      if (acao === 'salvar') {
+        const nome = $(`renomear-${idCat}`).value.trim();
+        const r = await api(`/conta/loja/categorias/${idCat}`, { method: 'PATCH', body: JSON.stringify({ nome }) });
+        renomeando = null;
+        avisoCategoria(`Categoria renomeada para "${r.nome}".`, 'ok');
+        await carregar();
+        return;
+      }
+      if (acao === 'subir' || acao === 'descer') {
+        // Reordena a lista inteira (0, 1, 2...) e grava só o que mudou.
+        const nova = [...CATEGORIAS];
+        const i = nova.indexOf(c);
+        const j = acao === 'subir' ? i - 1 : i + 1;
+        if (j < 0 || j >= nova.length) return;
+        [nova[i], nova[j]] = [nova[j], nova[i]];
+        for (const [ordem, x] of nova.entries()) {
+          if (x.ordem !== ordem) {
+            await api(`/conta/loja/categorias/${x.id}`, { method: 'PATCH', body: JSON.stringify({ ordem }) });
+          }
+        }
+        avisoCategoria('Ordem atualizada — é a ordem dos filtros na página da loja.', 'ok');
+        await carregar();
+        return;
+      }
+      if (acao === 'excluir') {
+        const n = c.total_espacos || 0;
+        const ok = window.confirm(
+          n
+            ? `Excluir a categoria "${c.nome}"? ${n === 1 ? 'O ponto dela continua cadastrado' : `Os ${n} pontos dela continuam cadastrados`}, só que sem categoria. Nenhum ponto é apagado.`
+            : `Excluir a categoria "${c.nome}"? Nenhum ponto usa esta categoria.`,
+        );
+        if (!ok) return;
+        const r = await api(`/conta/loja/categorias/${idCat}`, { method: 'DELETE' });
+        avisoCategoria(
+          r.espacos_sem_categoria
+            ? `Categoria excluída. ${pontosTexto(r.espacos_sem_categoria)} ficaram sem categoria — continuam cadastrados.`
+            : 'Categoria excluída.',
+          'ok',
+        );
+        await carregar();
+      }
+    } catch (err) {
+      avisoCategoria(V.frase(err.message), 'err');
+    }
+  });
+  $('listaCategorias').addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Enter' || !ev.target.matches('input')) return;
+    ev.preventDefault();
+    ev.target.closest('li').querySelector('[data-cat="salvar"]')?.click();
+  });
 
   // ------------------------------------------------------------ diálogo do espaço
   const dlg = $('dlgEspaco');
@@ -695,6 +842,7 @@
         if (formEspaco[campo]) formEspaco[campo].value = espaco[campo] ?? '';
       }
       formEspaco.beneficios.value = (espaco.beneficios || []).join('\n');
+      formEspaco.categoria_id.value = espaco.categoria_id ? String(espaco.categoria_id) : '';
     } else if (LOJA) {
       formEspaco.cidade.value = LOJA.cidade || '';
       formEspaco.uf.value = LOJA.uf || '';
@@ -753,6 +901,35 @@
     );
   });
   dlg.querySelectorAll('[data-fechar]').forEach((b) => b.addEventListener('click', () => dlg.close()));
+
+  // Atalho: criar a categoria sem sair do formulário do ponto (o resto do que
+  // foi preenchido fica como está) e já deixá-la escolhida.
+  async function categoriaRapida() {
+    const campo = $('eCategoriaNova');
+    const msg = formEspaco.querySelector('[data-msg]');
+    const nome = campo.value.trim();
+    if (!nome) {
+      msg.textContent = 'Escreva o nome da categoria nova.';
+      msg.className = 'form-msg err';
+      return;
+    }
+    try {
+      const c = await criarCategoria(nome);
+      preencherSeletorDeCategoria(c.id);
+      campo.value = '';
+      msg.textContent = `Categoria "${c.nome}" criada e escolhida para este ponto.`;
+      msg.className = 'form-msg ok';
+    } catch (err) {
+      msg.textContent = V.frase(err.message);
+      msg.className = 'form-msg err';
+    }
+  }
+  $('btnCategoriaRapida').addEventListener('click', categoriaRapida);
+  $('eCategoriaNova').addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Enter') return;
+    ev.preventDefault(); // Enter aqui cria a categoria, não salva o ponto.
+    categoriaRapida();
+  });
 
   const slugDe = (t) =>
     String(t || '')

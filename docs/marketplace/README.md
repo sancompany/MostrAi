@@ -46,6 +46,7 @@ Decisão do dono em 26/11/2026; exceção registrada no `CONSTRAINTS.md`
 | Pacote da auditoria (01/12/2026) | **feita** (migration 127): e-mails pela fila (`src/lojas/emails.js` — Admin, dona, lead, contrato), imagens regravadas sem EXIF/GPS e redimensionadas com o arquivo antigo fora do bucket, LGPD na exclusão da conta (loja anonimizada na hora, fiscal 5 anos, expurgo), curadoria do perfil público (nome, logo, telefone, e-mail), CPF/CNPJ com dígito verificador, limitador do pedido por destino (CGNAT), filtros longe do botão do WhatsApp no celular, `/sitemap.xml` com as lojas |
 | Etapa 1 de refinamento (03/12/2026) | **feita** (migration 128): conta única → "Criar loja" (volta ao formulário depois do login/cadastro, CTAs na Home, no menu público e no painel da conta, formulário preenchido com a conta, CPF ou CNPJ — razão social obrigatória só com CNPJ), planos Start/Essencial/Pro com limite de espaços (3/10/ilimitado) e destaque na vitrine (Pro → Essencial → Start), painel da dona em 5 abas (identidade, comercial, conteúdo e galeria, personalização e SEO, publicação e plano), pré-visualização, página da loja com banner, selo, categoria, horários, endereço e mapa, redes, galeria e "Falar no WhatsApp" |
 | Consolidação final (03/12/2026) | **feita** (migration 129): modelo único (3 planos mensais no cartão, San Checkout, `src/lojas/checkout.js`), 3 dias grátis sem cartão a partir da aprovação, bloqueio automático (fim do teste, cartão recusado ou renovação cancelada passada a tolerância), troca de plano antes do 1º pagamento, "assinar de novo", conciliação horária; ponto com duração do anúncio, horários de exibição, WhatsApp próprio e até 4 fotos extras; card e página do ponto com o card da loja; métricas do Pro; seção do Marketplace na Home; Termos §7 e Política atualizados |
+| Categorias criadas pela loja (03/12/2026) | **feita** (migration 130, `lojas_categorias` com RLS): a dona cria, renomeia, reordena e exclui as categorias dela na aba "03 Conteúdo & produtos" (até 30), escolhe a categoria de cada ponto (ou "Sem categoria", com atalho para criar sem sair do formulário); a categoria aparece no card, na página da loja (pílulas de filtro), na página do ponto e na vitrine (filtro e busca, com o destaque Pro → Essencial → Start mantido) |
 | Telas de loja no player (modo Completo) | não feita — exige a Etapa 2 antes |
 | Venda ao comprador, pedido, split | **vetada** até a V2 do San Checkout (conta PJ, subcontas) |
 | Cobrança do plano de loja pelo San Checkout | **feita** na consolidação — o Admin ainda pode registrar pagamento combinado por fora |
@@ -117,7 +118,7 @@ promete cobrança automática depois do teste.
 - **Isolamento da rede própria.** Tabelas próprias: `planos_loja`,
   `lojas`, `assinaturas_loja`, `assinaturas_loja_pagamentos`,
   `lojas_espacos`, `lojas_espacos_formatos`, `lojas_espacos_avaliacoes`,
-  `lojas_contatos`, `lojas_eventos`.
+  `lojas_contatos`, `lojas_eventos`, `lojas_categorias`.
   - Nada lê ou escreve `planos`, `assinaturas`, `ciclos_contratados`,
     `obrigacoes_veiculacao`, `pontos`, `dispositivos` ou a playlist.
   - A única linha da Core que muda é `anunciantes.papeis`, que ganha o
@@ -305,6 +306,24 @@ promete cobrança automática depois do teste.
   EXIF/GPS, até 1600 px, JPEG). A pré-visualização mostra a página com o
   que está em revisão e os espaços ainda não publicados, `noindex`.
 
+- **Categorias da loja (migration 130).** Cada loja cria as dela — não há
+  lista fixa; o `tipo` do espaço continua sendo do sistema.
+  - Até 30 por loja (`LIMITE_CATEGORIAS`, 409 acima disso); nome de 2 a 60
+    caracteres, normalizado (espaços e caracteres de controle), sem `<`/`>`
+    (400) e sem repetir na loja, sem diferença de maiúscula ou acento (409 —
+    o `slug` é único por loja).
+  - O espaço só aponta para categoria da MESMA loja: o código recusa (400) e
+    o banco também (chave composta `(categoria_id, loja_id)`).
+  - Excluir a categoria nunca apaga espaço: `ON DELETE SET NULL
+    (categoria_id)` — o ponto fica "Sem categoria" e continua publicado; a
+    resposta diz quantos ficaram assim.
+  - Trocar a categoria não é campo crítico: o ponto aprovado não volta para
+    a curadoria. A categoria não passa pela curadoria (é organização, não
+    conteúdo novo); o Admin vê e pode excluir em Admin → Lojas → ficha.
+  - Loja aguardando pagamento ou encerrada só lê (409 ao escrever).
+  - A exclusão da conta apaga as categorias junto dos espaços.
+  - Prova: `tests/marketplace-categorias.test.js`.
+
 ## Telas
 
 Mapa completo, tela por tela, com as entradas, as saídas e o estado desligado: `docs/marketplace/telas.md`.
@@ -335,8 +354,9 @@ Mapa completo, tela por tela, com as entradas, as saídas e o estado desligado: 
   responder por e-mail/WhatsApp) e a **configuração em 5 abas** (01
   Identidade: nome, descrição, logo, banner · 02 Informações comerciais:
   categoria, endereço e mapa, telefone, WhatsApp, e-mail, horários, redes,
-  site · 03 Conteúdo & galeria: galeria e "N/M pontos ativos" com atalho
-  para os espaços · 04 Personalização & SEO: endereço da página, cores,
+  site · 03 Conteúdo & produtos: "Categorias da minha loja" (criar,
+  renomear, reordenar, excluir, com a contagem), galeria e "N/M pontos
+  ativos" com atalho para os espaços · 04 Personalização & SEO: endereço da página, cores,
   título e descrição · 05 Publicação & plano: status, visibilidade, plano e
   "Pré-visualizar página"). Aguardando pagamento: tudo só para ler (a
   prévia abre).
@@ -350,6 +370,12 @@ Mapa completo, tela por tela, com as entradas, as saídas e o estado desligado: 
 ## Rotas
 
 `docs/api.md`, seção "Marketplace de Lojas".
+
+Categorias (migration 130): `GET|POST /anunciante/api/minha-loja/categorias`
+e `PATCH|DELETE /anunciante/api/minha-loja/categorias/:id` (o mesmo em
+`/conta/loja/categorias`, que é o que o painel usa); `categoria_id` no
+`POST`/`PATCH` dos espaços; `?categoria=` em `/marketplace/api/espacos`;
+Admin em `/admin/lojas/:id/categorias`.
 
 Refinamentos (migration 125):
 
