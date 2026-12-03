@@ -288,9 +288,10 @@
 .loja-plano-atual { border-color: var(--loja-cor, #ff7a1a); box-shadow: 0 0 0 2px color-mix(in srgb, var(--loja-cor, #ff7a1a) 25%, transparent); }
 
 /* ---- Consolidação (03/12/2026): card do ponto, planos, Home, página do ponto ---- */
-.espaco-card-local, .espaco-card-exibicao, .espaco-card-preco, .espaco-card-loja { margin: 2px 12px; font-size: .84rem; }
-.espaco-card-local, .espaco-card-exibicao { color: var(--text-dim); }
-.espaco-card-loja { margin-bottom: 12px; font-weight: 600; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.ponto-card .espaco-card-local, .ponto-card .espaco-card-exibicao, .ponto-card .espaco-card-preco, .ponto-card .espaco-card-loja { margin: 2px 14px 0; font-size: .84rem; }
+.ponto-card .espaco-card-local, .ponto-card .espaco-card-exibicao { color: var(--text-dim); }
+.ponto-card .espaco-card-preco { margin-bottom: 6px; }
+.ponto-card .espaco-card-loja { margin: 6px 14px 14px; font-weight: 600; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .planos-grade, .planos-escolha { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
 .plano-cartao { display: grid; gap: 6px; align-content: start; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface, transparent); }
 .plano-nivel-3 { border-color: var(--brand); }
