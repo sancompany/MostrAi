@@ -82,18 +82,59 @@
       : `<span class="card-loja-logo card-loja-inicial" aria-hidden="true">${esc((nome || '?').trim().charAt(0).toUpperCase())}</span>`;
   }
 
-  // Card ENXUTO da vitrine (decisão do dono, 30/11/2026): foto, logo da loja,
-  // nome, estrelas e selo de disponibilidade. O card inteiro leva à página do
-  // espaço, onde moram descrição, formatos, benefícios, mapa e o contato.
+  // Card da vitrine (consolidação, 03/12/2026): foto, nome, localização,
+  // duração/horários em resumo, preço médio (ou "Sob consulta"),
+  // disponibilidade, estrelas e a identidade da loja (logo, nome, selo). O
+  // card inteiro leva à página do ponto, onde mora o resto.
   function cartao(e) {
     const href = linkDoEspaco(e.loja_slug, e.slug);
+    const local = [e.bairro, e.cidade && e.uf ? `${e.cidade}/${e.uf}` : e.cidade].filter(Boolean).join(', ');
+    const exibicao = [e.duracao_anuncio, e.horario_exibicao].filter(Boolean).join(' · ');
     return `<article class="ponto-card espaco-card espaco-card-enxuto">
       <a class="espaco-card-link" href="${href}" aria-label="${esc(`${e.nome}${e.loja_nome ? `, de ${e.loja_nome}` : ''}`)}">
         <div class="ponto-card-media">${foto(e.foto_url, e.nome)}${logoDaLoja(e.loja_logo, e.loja_nome)}</div>
         <h4>${esc(e.nome)}</h4>
+        ${local ? `<p class="espaco-card-local">📍 ${esc(local)}</p>` : ''}
+        ${exibicao ? `<p class="espaco-card-exibicao">⏱ ${esc(exibicao)}</p>` : ''}
+        <p class="espaco-card-preco"><span class="u-dim">Preço médio:</span> <b>${esc(precoTexto(e))}</b></p>
         <div class="espaco-card-linha">${estrelas(e)}${seloDisponibilidade(e.disponibilidade)}</div>
+        ${e.loja_nome ? `<p class="espaco-card-loja">${esc(e.loja_nome)} ${seloDoPlano(e.loja_selo)}</p>` : ''}
       </a>
     </article>`;
+  }
+
+  // Os 3 planos (Start, Essencial, Pro) descritos pelo que o banco diz: limite
+  // de pontos e nível de destaque. Usado na Home, no "Criar minha loja" e no
+  // painel — o texto de cada plano mora num lugar só.
+  const moeda = (v) => Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  function recursosDoPlano(p) {
+    const r = [
+      p.limite_espacos ? `Até ${p.limite_espacos} pontos ativos` : 'Pontos ilimitados',
+      'Vitrine + botão de WhatsApp',
+    ];
+    if (Number(p.nivel_destaque) === 2) r.push('Selo Loja Verificada', 'Prioridade na vitrine sobre o Start');
+    if (Number(p.nivel_destaque) >= 3) {
+      r.push('Selo Pro', 'Topo da vitrine', 'Métricas de visualizações e cliques no WhatsApp');
+    }
+    return r;
+  }
+  // `escolha`: nome do campo de rádio (formulário); sem ele, card informativo.
+  function cartaoDePlano(p, { escolha = null, marcado = false, atual = false } = {}) {
+    const teste =
+      Number(p.dias_teste) > 0
+        ? `<p class="plano-teste">${esc(p.dias_teste)} dias grátis + assinatura mensal no cartão</p>`
+        : '';
+    const corpo = `<span class="plano-nome">${esc(p.nome)}${Number(p.nivel_destaque) >= 3 ? ' <span class="badge selo-plano selo-plano-pro">Mais completo</span>' : ''}${atual ? ' <span class="badge">Plano atual</span>' : ''}</span>
+      <span class="plano-preco"><b>${esc(moeda(p.valor_mensal))}</b>/mês</span>
+      ${teste}
+      <ul class="plano-recursos">${recursosDoPlano(p)
+        .map((x) => `<li>${esc(x)}</li>`)
+        .join('')}</ul>`;
+    if (!escolha) return `<article class="plano-cartao plano-nivel-${esc(p.nivel_destaque)}">${corpo}</article>`;
+    return `<label class="plano-cartao plano-opcao plano-nivel-${esc(p.nivel_destaque)}">
+      <input type="radio" name="${esc(escolha)}" value="${esc(p.id)}"${marcado ? ' checked' : ''} required>
+      <span class="plano-corpo">${corpo}</span>
+    </label>`;
   }
 
   // Formato/pacote: "15 s · 6 por hora · R$ 300,00 por semana" (ou sob consulta).
@@ -184,7 +225,26 @@
     return `${x.charAt(0).toUpperCase()}${x.slice(1)}${/[.!?]$/.test(x) ? '' : '.'}`;
   }
 
+  // "Falar no WhatsApp" (Etapa 1 de refinamento): wa.me com o número com DDI
+  // 55 e a mensagem pronta. Número fora de 10/11 dígitos não vira link.
+  function linkWhatsapp(numero, mensagem) {
+    const d = String(numero || '').replace(/\D/g, '');
+    if (d.length !== 10 && d.length !== 11) return null;
+    return `https://wa.me/55${d}?text=${encodeURIComponent(mensagem || '')}`;
+  }
+
+  // Selo do plano da loja: "Verificada" no Essencial, "Pro" no Pro.
+  function seloDoPlano(selo) {
+    if (!selo) return '';
+    return `<span class="badge selo-plano selo-plano-${selo === 'Pro' ? 'pro' : 'verificada'}">${selo === 'Pro' ? '★ Pro' : '✓ Loja Verificada'}</span>`;
+  }
+
   window.VITRINE = {
+    moeda,
+    recursosDoPlano,
+    cartaoDePlano,
+    linkWhatsapp,
+    seloDoPlano,
     TIPOS,
     PERIODO,
     DISPONIBILIDADE,

@@ -294,9 +294,10 @@ test('catálogo: só espaço publicado de loja visível; filtros por cidade e ti
     lista.map((e) => e.slug),
     ['totem-centro'],
   );
-  // O card é enxuto (migration 125): preço, endereço e coordenadas ficam na
-  // página do espaço.
-  assert.ok(!('preco' in lista[0]) && !('latitude' in lista[0]) && !('descricao' in lista[0]));
+  // O card (consolidação): preço médio sim; descrição, endereço e coordenadas
+  // ficam na página do espaço.
+  assert.strictEqual(lista[0].preco, 300);
+  assert.ok(!('latitude' in lista[0]) && !('descricao' in lista[0]) && !('endereco' in lista[0]));
   const detalhe = await lojas.espacoPublico(loja.slug, 'totem-centro', emMatao('2030-03-10'));
   assert.strictEqual(detalhe.espaco.preco, 300);
   assert.strictEqual(detalhe.espaco.latitude, -21.6);
@@ -1004,6 +1005,7 @@ test('rede própria intacta: playlist idêntica e conta anunciante sem plano/cic
   const cand = await lojas.candidatarLoja(conta.id, {
     nome: `Telas da Conta ${sufixo()}`,
     documento: '11222333000181',
+    razao_social: 'Telas da Conta Ltda',
     telefone: '16999990000',
     cidade: 'Matão',
     uf: 'SP',

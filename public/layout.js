@@ -56,10 +56,15 @@
   // escondidos com `data-mkt` e só aparecem se o servidor diz que está ligado
   // (GET /marketplace/api/estado — ver pintarMarketplace, abaixo).
   const LINK_MARKETPLACE = `<a href="/marketplace" data-mkt hidden${ehAqui('/marketplace') ? ' aria-current="page"' : ''}>Marketplace</a>`;
+  // "Criar loja" também para o visitante sem conta (Etapa 1 de refinamento):
+  // a página mostra como criar a conta ou entrar e volta ao formulário depois.
+  const LINK_CRIAR_LOJA_PUBLICO = `<a href="/anunciante/criar-loja" data-mkt hidden${ehAqui('/anunciante/criar-loja') ? ' aria-current="page"' : ''}>Criar loja</a>`;
 
   function navPublico() {
     return (
-      MENU_PUBLICO.map((item) => link(item) + (item[0] === '/pontos.html' ? LINK_MARKETPLACE : '')).join('') +
+      MENU_PUBLICO.map(
+        (item) => link(item) + (item[0] === '/pontos.html' ? LINK_MARKETPLACE + LINK_CRIAR_LOJA_PUBLICO : ''),
+      ).join('') +
       '<div class="nav-acoes">' +
       `<a class="btn ghost" href="/anunciante/cadastro.html">Criar conta</a>` +
       '<a class="btn ghost" href="/anunciante/login.html">Entrar</a>' +

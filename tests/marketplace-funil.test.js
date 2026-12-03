@@ -74,6 +74,7 @@ const novoPlano = (modalidade = 'mensal') =>
 const CANDIDATURA = (nome, modalidade) => ({
   nome,
   documento: '11.222.333/0001-81',
+  razao_social: 'Painéis Teste Ltda',
   telefone: '(16) 99999-0000',
   cidade: 'Matão',
   uf: 'SP',
@@ -343,6 +344,11 @@ test('condições: o Admin muda percentual e modalidade depois da aprovação; a
 // ---------------------------------------------------------------------------
 // 4. Curadoria individual dos espaços.
 test('curadoria: a dona envia; o Admin aprova ou pede ajuste com motivo; o reenvio volta à fila', async () => {
+  // Mais de 3 espaços numa loja por taxa (limite sem plano, migration 128): ajustado só neste teste.
+  lojas.config.limiteSemPlano = null;
+  test.after(() => {
+    lojas.config.limiteSemPlano = lojas.LIMITE_SEM_PLANO;
+  });
   const { lojaId, slug } = await lojaPorTaxa();
   const e = await enviar(lojaId, ESPACO('cur-1'));
   assert.strictEqual(e.status, 'pendente_aprovacao');
@@ -551,6 +557,11 @@ test('curadoria × moderação: bloqueio derruba a aprovação; liberar não rep
 // ---------------------------------------------------------------------------
 // 5. Vitrine: filtros, busca e ordem.
 test('vitrine: cidade/UF, tipo, disponibilidade (com vaga), busca por nome/bairro/cidade/loja e ordem; opções só do que está na vitrine', async () => {
+  // Mais de 3 espaços numa loja por taxa (limite sem plano, migration 128): ajustado só neste teste.
+  lojas.config.limiteSemPlano = null;
+  test.after(() => {
+    lojas.config.limiteSemPlano = lojas.LIMITE_SEM_PLANO;
+  });
   const marca = sufixo().replace(/[^a-z]/g, 'x');
   const C1 = `Vila ${marca}`;
   const C2 = `Serra ${marca}`;
@@ -703,24 +714,51 @@ test('rotas do funil: modalidade na candidatura, aprovação por taxa, condiçõ
     const conta = await novaConta();
     const daConta = { 'x-conta': String(conta.id) };
     const nome = `Rotas ${sufixo()}`;
+    // Modelo comercial único (consolidação): a rota pública só aceita um dos
+    // planos mensais — "Por taxa" e "Anual+" não abrem loja nova.
     const sem = await app.chamar('POST', '/conta/loja/candidatura', CANDIDATURA(nome), daConta);
     assert.strictEqual(sem.status, 400);
-    assert.match(sem.corpo.erro, /modalidade/);
-    const cand = await app.chamar('POST', '/conta/loja/candidatura', CANDIDATURA(nome, 'taxa'), daConta);
+    assert.match(sem.corpo.erro, /Start, Essencial ou Pro/);
+    const porTaxa = await app.chamar('POST', '/conta/loja/candidatura', CANDIDATURA(nome, 'taxa'), daConta);
+    assert.strictEqual(porTaxa.status, 400);
+    const anual = await app.chamar(
+      'POST',
+      '/conta/loja/candidatura',
+      { ...CANDIDATURA(nome, 'anual'), plano_loja_id: 'nao-existe' },
+      daConta,
+    );
+    assert.strictEqual(anual.status, 400);
+    const cand = await app.chamar(
+      'POST',
+      '/conta/loja/candidatura',
+      { ...CANDIDATURA(nome, 'taxa'), plano_loja_id: 'start' },
+      daConta,
+    );
     assert.strictEqual(cand.status, 201, JSON.stringify(cand.corpo));
     const vista = await app.chamar('GET', '/conta/loja/candidatura', null, daConta);
-    assert.strictEqual(vista.corpo.candidatura.modalidade_solicitada, 'taxa');
-
-    const semPct = await app.chamar('POST', `/admin/lojas/candidaturas/${cand.corpo.id}/aprovar`, {}, admin);
-    assert.strictEqual(semPct.status, 400);
-    const ap = await app.chamar(
-      'POST',
-      `/admin/lojas/candidaturas/${cand.corpo.id}/aprovar`,
-      { modalidade: 'taxa', taxa_percentual: 10 },
-      admin,
+    assert.deepStrictEqual(
+      [vista.corpo.candidatura.modalidade_solicitada, vista.corpo.candidatura.plano_solicitado],
+      ['mensal', 'start'],
     );
+
+    // O Admin também não aprova loja nova por taxa nem no Anual+.
+    for (const modalidade of ['taxa', 'anual']) {
+      const r = await app.chamar(
+        'POST',
+        `/admin/lojas/candidaturas/${cand.corpo.id}/aprovar`,
+        { modalidade, taxa_percentual: 10 },
+        admin,
+      );
+      assert.strictEqual(r.status, 400, modalidade);
+      assert.match(r.corpo.erro, /planos mensais/);
+    }
+    // Sem plano no pedido do Admin: vale o que a dona escolheu, com os 3 dias grátis.
+    const ap = await app.chamar('POST', `/admin/lojas/candidaturas/${cand.corpo.id}/aprovar`, {}, admin);
     assert.strictEqual(ap.status, 200, JSON.stringify(ap.corpo));
-    assert.deepStrictEqual([ap.corpo.status, ap.corpo.taxa_percentual], ['ativa', 10]);
+    assert.deepStrictEqual([ap.corpo.status, ap.corpo.assinatura.plano_loja_id], ['ativa', 'start']);
+    assert.ok(ap.corpo.assinatura.teste_ate && ap.corpo.assinatura.checkout_id.startsWith('loja-'));
+    // Loja que já existia por taxa continua podendo ser ajustada pelo Admin
+    // (retrocompatibilidade): as condições comerciais seguem aceitando taxa.
     const cond = await app.chamar(
       'POST',
       `/admin/lojas/${cand.corpo.id}/condicoes`,

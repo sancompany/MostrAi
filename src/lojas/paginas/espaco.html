@@ -38,6 +38,7 @@
             <div class="espaco-card-linha" id="espacoSelos"></div>
             <p class="espaco-onde" id="espacoOnde"></p>
             <p class="espaco-medidas u-dim" id="espacoMedidas"></p>
+            <dl class="espaco-ficha" id="espacoFicha"></dl>
             <div class="espaco-acoes" id="espacoAcoes"></div>
             <div class="espaco-acoes compartilhar-acoes">
               <button type="button" class="btn ghost mini" id="btnCompartilhar">Compartilhar</button>
@@ -52,8 +53,13 @@
     <section class="tight vitrine-secao">
       <div class="wrap espaco-detalhe-grid">
         <div>
-          <h2 class="loja-subtitulo">Sobre o espaço</h2>
+          <h2 class="loja-subtitulo">Sobre o ponto</h2>
           <p class="espaco-texto" id="espacoDescricao"></p>
+
+          <div id="blocoFotos" hidden>
+            <h2 class="loja-subtitulo">Mais fotos</h2>
+            <div class="espaco-fotos-extra" id="espacoFotosExtra"></div>
+          </div>
 
           <h2 class="loja-subtitulo">Formatos de exibição</h2>
           <div id="espacoFormatos"><p class="empty-state">Carregando...</p></div>
@@ -94,6 +100,8 @@
         </div>
 
         <aside id="secaoContato">
+          <h2 class="loja-subtitulo">Quem anuncia este ponto</h2>
+          <div class="card u-mw-livre loja-cartao" id="cartaoLoja"><p class="u-dim">Carregando...</p></div>
           <h2 class="loja-subtitulo">Tenho interesse</h2>
           <form class="card u-m-0 u-mw-livre" id="formContato" novalidate>
             <div>

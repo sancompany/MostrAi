@@ -81,6 +81,7 @@ async function novaConta() {
 const CANDIDATURA = (extra = {}) => ({
   nome: `Painéis ${sufixo()}`,
   documento: CNPJ,
+  razao_social: 'Painéis Teste Ltda',
   telefone: '(16) 99999-0000',
   cidade: 'Matão',
   uf: 'SP',

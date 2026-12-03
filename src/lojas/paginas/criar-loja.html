@@ -20,7 +20,7 @@
     <div class="wrap">
       <p class="section-eyebrow">Marketplace Mostraí</p>
       <h1>Criar minha loja</h1>
-      <p class="lead">Tem painéis, totens, telas, outdoors ou empenas? Mostre seus espaços no Marketplace e receba pedidos de orçamento direto na sua conta. A Mostraí confere o cadastro e ativa a loja com um plano Mensal ou Anual+.</p>
+      <p class="lead">Tem painéis, totens, telas, outdoors ou empenas? Mostre seus pontos no Marketplace e receba pedidos de orçamento direto no seu WhatsApp e na sua conta. A Mostraí confere o cadastro e aprova a loja: a partir da aprovação, são <b>3 dias grátis</b>, sem cartão. Para continuar, a assinatura é mensal, no cartão.</p>
 
       <div id="estadoCandidatura" class="criar-loja-estado" aria-live="polite"><p class="u-dim">Carregando...</p></div>
 
@@ -30,36 +30,29 @@
           <div class="u-col"><label for="cDocumento">CNPJ ou CPF</label><input id="cDocumento" name="documento" inputmode="numeric" maxlength="18" required></div>
         </div>
         <div class="field-row">
-          <div class="u-col"><label for="cRazao">Razão social <span class="u-fw-400">*opcional</span></label><input id="cRazao" name="razao_social" maxlength="120"></div>
-          <div class="u-col"><label for="cTelefone">WhatsApp ou telefone</label><input id="cTelefone" name="telefone" type="tel" inputmode="tel" maxlength="20" required placeholder="(16) 99999-9999"></div>
+          <div class="u-col"><label for="cRazao">Razão social <span class="u-fw-400">*obrigatória com CNPJ, opcional com CPF</span></label><input id="cRazao" name="razao_social" maxlength="120"></div>
+          <div class="u-col"><label for="cEmail">E-mail de contato <span class="u-fw-400">*opcional</span></label><input id="cEmail" name="email" type="email" maxlength="200" autocomplete="email"></div>
         </div>
         <div class="field-row">
-          <div class="u-col"><label for="cEmail">E-mail de contato <span class="u-fw-400">*opcional</span></label><input id="cEmail" name="email" type="email" maxlength="200"></div>
+          <div class="u-col"><label for="cWhatsapp">WhatsApp</label><input id="cWhatsapp" name="whatsapp" type="tel" inputmode="tel" maxlength="20" required placeholder="(16) 99999-9999"></div>
+          <div class="u-col"><label for="cTelefone">Telefone <span class="u-fw-400">*opcional</span></label><input id="cTelefone" name="telefone" type="tel" inputmode="tel" maxlength="20" placeholder="(16) 3333-3333"></div>
+        </div>
+        <div class="field-row">
           <div class="u-col-2"><label for="cCidade">Cidade</label><input id="cCidade" name="cidade" maxlength="80" required></div>
           <div class="u-col"><label for="cUf">UF</label><input id="cUf" name="uf" maxlength="2" required></div>
         </div>
         <div>
-          <label for="cDescricao">O que a sua empresa oferece <span class="u-fw-400">*opcional</span></label>
-          <textarea id="cDescricao" name="descricao" rows="4" maxlength="2000" placeholder="Tipos de espaço, cidades onde atua, diferenciais."></textarea>
+          <label for="cEndereco">Localização <span class="u-fw-400">*opcional · endereço da empresa (rua, número, bairro)</span></label>
+          <input id="cEndereco" name="endereco" maxlength="200" autocomplete="street-address">
         </div>
-        <fieldset class="modalidades" id="campoModalidade">
-          <legend>Como você quer trabalhar com a Mostraí</legend>
-          <label class="modalidade-opcao">
-            <input type="radio" name="modalidade" value="taxa" required>
-            <span><b>Por taxa</b> · sem mensalidade<br>
-            <small>A Mostraí fica com um percentual de cada venda feita pela plataforma, definido na aprovação, e a tarifa do meio de pagamento de cada pedido é da loja (sem isenção). Enquanto a venda pela plataforma não estiver disponível, a vitrine capta pedidos de orçamento sem cobrança.</small></span>
-          </label>
-          <label class="modalidade-opcao">
-            <input type="radio" name="modalidade" value="mensal">
-            <span><b>Contrato mensal</b><br>
-            <small>Valor fixo por mês, conforme o plano combinado na aprovação. A loja entra na vitrine depois da confirmação do pagamento.</small></span>
-          </label>
-          <label class="modalidade-opcao">
-            <input type="radio" name="modalidade" value="anual">
-            <span><b>Contrato Anual+</b> · 12 meses ou mais<br>
-            <small>Valor mensal menor, com compromisso de 12 meses ou mais. A loja entra na vitrine depois da confirmação do pagamento.</small></span>
-          </label>
-          <p class="u-dim u-fs-78 u-m-0">A Mostraí confirma (ou ajusta, combinando com você) a modalidade na aprovação. Depois de aprovada, cada espaço que você cadastrar passa pela revisão da Mostraí antes de ir para a vitrine.</p>
+        <div>
+          <label for="cDescricao">O que a sua empresa oferece <span class="u-fw-400">*opcional</span></label>
+          <textarea id="cDescricao" name="descricao" rows="4" maxlength="2000" placeholder="Tipos de ponto, cidades onde atua, diferenciais."></textarea>
+        </div>
+        <fieldset class="modalidades" id="campoPlano">
+          <legend>Escolha o plano</legend>
+          <div class="planos-escolha" id="planosEscolha"><p class="u-dim">Carregando os planos...</p></div>
+          <p class="u-dim u-fs-78 u-m-0">3 dias grátis a partir da aprovação, sem cartão. Para continuar depois, você assina no cartão pelo painel da loja: a primeira mensalidade é cobrada no momento da assinatura e as seguintes todo mês. Sem assinatura, a loja sai da vitrine no fim do teste e volta quando você assinar. Dá para trocar de plano até a primeira cobrança. Cada ponto cadastrado passa pela revisão da Mostraí antes de ir para a vitrine.</p>
         </fieldset>
         <p class="u-dim u-fs-78" id="sugestaoSlug"></p>
         <button class="btn primary" type="submit">Enviar candidatura</button>
@@ -71,6 +64,7 @@
 
   <script src="/config.js"></script>
   <script src="/layout.js"></script>
+  <script src="/vitrine/vitrine-comum.js"></script>
   <script src="/vitrine/criar-loja.page.js"></script>
 </body>
 </html>

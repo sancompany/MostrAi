@@ -17,6 +17,7 @@
   <meta property="og:image" content="https://mostrai.sancocore.com.br/img/logo-mostrai-full.png">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/vitrine/vitrine.css">
   <link rel="canonical" href="https://mostrai.sancocore.com.br/">
   <meta name="theme-color" content="#ff7a1a">
   <link rel="manifest" href="/site.webmanifest">
@@ -95,6 +96,7 @@
           <div class="cta-row">
             <a class="btn primary" href="/planos.html">Ver planos</a>
             <a class="btn ghost" href="/anunciante/cadastro.html">Criar minha conta</a>
+            <a class="btn ghost" href="/anunciante/criar-loja" data-mkt hidden>Criar loja de DOOH</a>
           </div>
           <p class="hero-fluxo" id="heroFluxo" hidden></p>
           <div class="hero-outras">
@@ -180,6 +182,33 @@
       </div>
     </section>
 
+    <!-- Marketplace (consolidação de 03/12/2026): só com o Marketplace ligado
+         (data-mkt). Pontos e planos vêm do servidor (marketplace-home.js). -->
+    <section class="tight home-mkt" id="marketplaceHome" data-mkt hidden>
+      <div class="wrap">
+        <p class="eyebrow">Marketplace Mostraí</p>
+        <h2>Telas, painéis e outdoors de toda a região num lugar só</h2>
+        <div class="home-mkt-lados">
+          <div class="card u-m-0 u-mw-livre">
+            <h3>Para quem quer anunciar</h3>
+            <p class="u-m-0">Encontre pontos de mídia de outras empresas, veja foto, localização, horários de exibição e preço médio, e fale com quem anuncia direto pelo WhatsApp ou peça um orçamento. Sem intermediário e sem pagamento pelo site.</p>
+          </div>
+          <div class="card u-m-0 u-mw-livre">
+            <h3>Para quem tem tela ou ponto</h3>
+            <p class="u-m-0">Crie a sua loja, cadastre os seus pontos e receba os contatos de anunciantes. A Mostraí revisa cada ponto antes de ele ir para a vitrine. <b>3 dias grátis</b> a partir da aprovação, sem cartão; depois, assinatura mensal no cartão.</p>
+          </div>
+        </div>
+        <h3 class="home-mkt-sub">Pontos em destaque</h3>
+        <div class="pontos-grid vitrine-grid home-mkt-pontos" id="mktHomePontos"><p class="u-dim">Carregando...</p></div>
+        <p class="u-ta-c"><a class="btn ghost" href="/marketplace">Ver todos no Marketplace</a></p>
+        <h3 class="home-mkt-sub">Planos para a sua loja</h3>
+        <p class="home-mkt-destaque">3 dias grátis + assinatura mensal no cartão</p>
+        <div class="planos-grade" id="mktHomePlanos"></div>
+        <p class="u-dim u-fs-78 u-ta-c">A primeira mensalidade é cobrada no momento em que você assina, e as seguintes todo mês. Sem assinatura no fim do teste, a loja sai da vitrine até você assinar. Só cartão.</p>
+        <p class="u-ta-c"><a class="btn primary" href="/anunciante/criar-loja">Criar minha loja</a></p>
+      </div>
+    </section>
+
     <!-- Ponto Móvel (migrations 113 e 114): enxuto, só para quem já anuncia; separado de "tornar-se ponto".
          O percentual é lido do servidor (index.page.js), nunca escrito aqui. -->
     <section class="tight u-ta-c" id="hospedarHome">
@@ -249,6 +278,8 @@
   <script src="/layout.js"></script>
   <script src="/promocao.js"></script>
   <script src="/index.page.js"></script>
+  <script src="/vitrine/vitrine-comum.js"></script>
+  <script src="/vitrine/marketplace-home.js"></script>
   <script src="/contato.page.js"></script>
 </body>
 </html>

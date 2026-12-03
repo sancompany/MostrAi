@@ -455,7 +455,13 @@ router.post('/anunciantes/:id/assinar', exigirAnuncianteLogado, async (req, res)
 // isso de "plano", mas o :id aqui identifica uma assinatura específica —
 // ver comentário em san-checkout.js#montarRespostaPlano)
 router.get('/plano/:assinaturaId', sanCheckout.exigirChaveCheckout, async (req, res) => {
-  const resposta = await sanCheckout.montarRespostaPlano(req.params.assinaturaId);
+  // Marketplace (consolidação de 03/12/2026): o id com prefixo `loja-` é de
+  // uma assinatura de LOJA (src/lojas/checkout.js). Os ids da Core são UUID
+  // puro e seguem exatamente o caminho de sempre.
+  const lojas = require('../lojas/checkout');
+  const resposta = lojas.ehDaLoja(req.params.assinaturaId)
+    ? await lojas.respostaPlano(req.params.assinaturaId)
+    : await sanCheckout.montarRespostaPlano(req.params.assinaturaId);
   if (!resposta) return res.status(404).json({ erro: 'assinatura não encontrada' });
   res.json(resposta);
 });

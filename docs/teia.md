@@ -6,7 +6,9 @@ em 15/09/2026 por doze leituras independentes, uma por superfície.
 > **02/12/2026 — Marketplace de Lojas:** superfície nova, com 33 funções, no
 > fim do mapa ([Marketplace de Lojas](#marketplace-de-lojas)), lida do código
 > com o pacote da auditoria (PR #173, migration 127). O total de 387 abaixo é
-> o da leitura de 15/09 e não inclui o Marketplace.
+> o da leitura de 15/09 e não inclui o Marketplace. Em 03/12/2026 a Etapa 1 de
+> refinamento (migration 128) somou 10 funções ao Marketplace (43 no total):
+> seção "Etapa 1" dentro de [Marketplace de Lojas](#marketplace-de-lojas).
 
 > **27/09/2026 — QR Code institucional (RN-66, ADR-024):**
 > `src/midias/qr-institucional.js` — `linkPermanente` (`SITE_URL/q/anuncie`,
@@ -96,7 +98,7 @@ informação, catalogados em `docs/furos.md`.
 | [Superfície da API](#superf-cie-da-api) | 115 |
 | [Contato fora do site](#contato-fora-do-site) | 28 |
 | [Conteúdo informativo](#conte-do-informativo) | 27 |
-| [Marketplace de Lojas](#marketplace-de-lojas) | 33 |
+| [Marketplace de Lojas](#marketplace-de-lojas) | 43 |
 
 ---
 
@@ -2344,6 +2346,58 @@ O caminho de uma loja: conta → candidatura com modalidade → aprovação no A
   · `src/titular/repository.js` · rotas: `GET /titular/meus-dados` (perfil → "Seus dados e seus direitos") · papéis: dona
   · **cliente sabe:** A Política §6 diz que o arquivo traz a loja e os espaços, não os dados de terceiros.
 
+### Etapa 1: planos, vitrine institucional e conta única (migration 128)
+
+**window.destinoDeVolta(voltar) — a volta do login e do cadastro** — Aceita caminho relativo `.html` (nunca `//` nem outro domínio) e, sem extensão, só a lista fechada `/anunciante/criar-loja`, `/anunciante/minha-loja`, `/anunciante/minha-loja/previa`. Qualquer outra coisa → `null` (vai para o painel). Login e cadastro passam o `voltar` um para o outro.
+  · `public/config.js` · papéis: visitante, conta
+  · ← `login.page.js`, `cadastro.page.js` (D1 manda `?voltar=%2Fanunciante%2Fcriar-loja`)  → formulário da loja, painel da loja ou a prévia
+  · **cliente sabe:** Quem clicou em "Criar loja" sem sessão volta direto ao formulário depois de entrar ou criar a conta.
+
+**sugestaoDaConta(contaId) — o formulário já preenchido** — Lê da conta nome, documento (só com dígito válido, formatado), telefone (10–11 dígitos), e-mail (nunca o `.invalid` da conta anonimizada), cidade e UF. Só sugere: nada é gravado sem a pessoa enviar.
+  · `src/lojas/repository.js` · rotas: `GET /conta/loja/candidatura` (campo `sugestao`, só sem candidatura) · papéis: conta logada
+  · ← `criar-loja.page.js` (`preencher`)  → `candidatarLoja`
+  · **cliente sabe:** Os campos vêm preenchidos; com CNPJ, a razão social é pedida (na tela e no servidor); com CPF, não.
+
+**listarPlanosPublicos() — Start, Essencial, Pro** — Os planos de loja ativos, só o que é público (`id, nome, modalidade, prazo_meses, valor_mensal, limite_espacos, nivel_destaque`). A migration 128 semeia os três (idempotente).
+  · `src/lojas/repository.js` · rotas: `GET /marketplace/api/planos` · papéis: visitante, conta
+  · ← candidatura (`#planosMensais`, esconde o anual sem plano anual) e aba 05 do painel (`desenharPublicacao`)
+  · **cliente sabe:** Valor por mês, quantos pontos e o selo de cada plano.
+
+**planoDaLoja(lojaId) / conferirLimiteDeEspacos(db, lojaId) — limite do plano** — O que vale é o contrato em curso (a assinatura copiou `limite_espacos` e `nivel_destaque` do plano); sem contrato (por taxa), `config.limiteSemPlano` = 3 e destaque 0. Espaço ativo = fora de `arquivado`. `criarEspaco` e `atualizarEspaco` (ao sair do arquivo) travam a linha da loja e conferem: cheio → 409 com o nome do plano.
+  · `src/lojas/repository.js` · rotas: `POST /conta/loja/espacos`, `PATCH /conta/loja/espacos/:espaco`, e as do Admin · papéis: conta dona, admin
+  · ← `ficha`/`fichaDaDona` (campo `plano`)  → aba 03 ("2/3 pontos ativos"), aba 05, ficha do Admin
+  · **cliente sabe:** "o plano Start permite até 3 espaços ativos — arquive um espaço ou mude de plano".
+
+**lerLoja / urlPublica / cor — os campos das abas** — Validam categoria, subcategoria, WhatsApp, endereço e coordenadas (juntas), horários, redes (só `http(s)` e o domínio da rede; `@perfil` vira URL no Instagram e no TikTok), site, cores `#RRGGBB` e SEO (70/160). `atualizarLoja` trata o `slug` (único → 409) e manda os curados de loja aprovada (`CAMPOS_PERFIL_CURADOS`: nome, telefone, e-mail, WhatsApp, slug) para `alteracao_pendente`.
+  · `src/lojas/repository.js` · rotas: `PATCH /conta/loja`, `PATCH /admin/lojas/:id` · papéis: conta dona, admin
+  · ← os 4 formulários das abas (`minha-loja.page.js`, um `PATCH` por aba)  → `revisarPerfil` (fila A5), página pública
+  · **cliente sabe:** "Salvo." ou "vai para a revisão da Mostraí"; o erro do campo na própria aba.
+
+**gravarImagem('banner'|'galeria') / removerDaGaleria — banner e galeria** — O mesmo caminho da logo: tipo pelos bytes, FFmpeg sem EXIF/GPS, até 1600 px em JPEG. Banner da dona em loja aprovada vai para a revisão (`IMAGENS_CURADAS`); galeria entra direto, até 8 (conferido no `UPDATE` e no CHECK do banco). Remover tira da lista e do bucket; URL que não é da galeria daquela loja → 404 e nada sai.
+  · `src/lojas/repository.js` · rotas: `POST /conta/loja/banner`, `POST|DELETE /conta/loja/galeria`, `POST /admin/lojas/:id/banner`, `DELETE /admin/lojas/:id/galeria` · papéis: conta dona, admin
+  · ← abas 01 e 03 (`enviarImagem`), ficha do Admin  → página pública; `anonimizarLojaDaConta` apaga banner, banner pendente e galeria do bucket
+  · **cliente sabe:** A foto aparece na galeria na hora; o banner novo espera a revisão.
+
+**previaDaDona(lojaId) — pré-visualização** — A página como fica: aplica o `alteracao_pendente`, traz os espaços fora do arquivo com `status_espaco`, `status_loja` e `em_revisao`. Só a própria loja (a rota não recebe id); abre mesmo aguardando pagamento.
+  · `src/lojas/repository.js` · rotas: `GET /conta/loja/previa`, página `/anunciante/minha-loja/previa` (`noindex`) · papéis: conta dona
+  · ← aba 05 / "Pré-visualizar página"  → `loja.page.js` em modo prévia (aviso, formulário desligado; 401 → login com volta)
+  · **cliente sabe:** "Pré-visualização — só você vê esta página", com o que está em revisão.
+
+**vitrine() com DESTAQUE_SQL — Pro antes** — A vitrine ordena por `loja_destaque` (o maior `nivel_destaque` da assinatura ativa; 0 sem contrato) **antes** do critério escolhido, e devolve `loja_destaque` e `loja_selo` em cada card. `lojaParaPublico` dá `selo` e as coordenadas numéricas à página da loja.
+  · `src/lojas/repository.js` · rotas: `GET /marketplace/api/espacos`, `GET /marketplace/api/lojas/:slug` · papéis: visitante
+  · → cards de `/marketplace` e `/loja/<slug>` (`V.seloDoPlano`)
+  · **cliente sabe:** "★ Pro" e "✓ Verificada" no card e na página da loja.
+
+**V.linkWhatsapp(numero, mensagem) / V.seloDoPlano(selo) — o botão e o selo** — `wa.me/55<DDD+número>` com o texto "Olá! Vi a <loja> no Marketplace da Mostraí e quero um orçamento." (o WhatsApp da loja ou, sem ele, o telefone; número inválido → sem botão). O selo é HTML fixo, sem dado do usuário.
+  · `public/vitrine/vitrine-comum.js` · papéis: visitante
+  · ← `loja.page.js` (`desenharLoja`), `cartao`
+  · **cliente sabe:** "Falar no WhatsApp" abre a conversa com a mensagem pronta; a Mostraí não registra o clique.
+
+**abrirAba(nome) — as 5 abas do painel** — Mostra um painel e esconde os outros, com `aria-selected`, o endereço `#aba-<nome>` e as setas do teclado. Cada aba tem o seu formulário e a sua mensagem.
+  · `public/vitrine/minha-loja.page.js` · papéis: conta dona
+  · ← carga do painel e o hash do endereço  → `preencherForm`, `desenharUsoDoPlano`, `desenharGaleria`, `desenharPublicacao`
+  · **cliente sabe:** "Sua loja em 5 passos": Identidade, Informações comerciais, Conteúdo & galeria, Personalização & SEO, Publicação & plano.
+
 ### Fios soltos desta superfície
 
 - **Termos §7** não falam da curadoria do perfil nem da anonimização da loja na exclusão; a Política fala (`docs/marketplace/README.md`, item 8).
@@ -2352,3 +2406,4 @@ O caminho de uma loja: conta → candidatura com modalidade → aprovação no A
 - **Plano de loja** cobrado à mão (sem San Checkout); **taxa por venda** sem venda até a V2.
 - **Avaliação** sem prova de contratação: o filtro é só a moderação.
 - **Loja anonimizada** não volta com a recuperação da conta, e a tela de exclusão não avisa.
+- **Loja por taxa** fica com o limite do Start (3) e sem destaque; **galeria** sem revisão prévia — decisões provisórias da Etapa 1, a confirmar com o dono.

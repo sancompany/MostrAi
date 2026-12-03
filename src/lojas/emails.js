@@ -30,7 +30,13 @@ const { hojeComercial, somarDias, diaTexto } = require('../lib/vigencia');
 //   loja_espaco_pendente:<espaco>:<enviado_em> loja_espaco_revisado:<espaco>:<revisado_em>
 //   loja_perfil_pendente:<loja>:<enviado_em>   loja_perfil_revisado:<loja>:<revisado_em>
 //   loja_contrato_vencendo:<assinatura>:<fim>
-//   loja_fora_vitrine:<assinatura>:vencida | :inadimplente:<pago_ate>
+//   loja_fora_vitrine:<assinatura>:vencida | :inadimplente:<pago_ate> | :teste
+//   loja_teste_acabando:<assinatura>           loja_cobranca_falhou:<assinatura>:<chargeId>
+//
+// Assinatura no cartão (consolidação, 03/12/2026, src/lojas/checkout.js):
+// aprovada no plano com teste → "3 dias grátis até dd/mm, assine no cartão
+// pelo painel"; 1 dia antes do fim do teste; fim do teste sem assinatura
+// (saiu da vitrine); cartão recusado (link para atualizar o cartão).
 
 const outbox = () => require('../email/outbox');
 const site = () => process.env.SITE_URL || 'https://mostrai.sancocore.com.br';
@@ -163,10 +169,25 @@ async function enviarLojaAprovada(l) {
     });
   }
   const { rows } = await pool.query(
-    "SELECT * FROM assinaturas_loja WHERE loja_id = $1 AND status = 'ativa' ORDER BY id DESC LIMIT 1",
+    `SELECT s.*, p.nome AS plano_nome FROM assinaturas_loja s JOIN planos_loja p ON p.id = s.plano_loja_id
+      WHERE s.loja_id = $1 AND s.status = 'ativa' ORDER BY s.id DESC LIMIT 1`,
     [loja.id],
   );
   const a = rows[0];
+  if (a?.teste_ate) {
+    return paraDona(loja, {
+      assunto: 'Sua loja foi aprovada — 3 dias grátis',
+      previa: `A ${loja.nome} já está no ar, grátis até ${dataBr(a.teste_ate)}.`,
+      titulo: 'Sua loja foi aprovada',
+      paragrafos: [
+        `A Mostraí aprovou a ${loja.nome} no Marketplace, no plano ${a.plano_nome} (${reais(a.valor_mensal)} por mês).`,
+        `O teste grátis vai até ${dataBr(a.teste_ate)}, sem cartão e sem cobrança. A loja já pode montar o perfil e cadastrar os pontos.`,
+        'PARA CONTINUAR depois do teste: assine no cartão pelo painel da loja (aba "Publicação & Assinatura"). A primeira mensalidade é cobrada no momento em que você assina, e as seguintes todo mês, no mesmo dia.',
+        `Sem assinatura até ${dataBr(a.teste_ate)}, a loja sai da vitrine sozinha no dia seguinte, e volta quando você assinar. Nada é apagado.`,
+      ],
+      botao: { texto: 'Abrir o painel da loja', url: painelDaLoja() },
+    });
+  }
   return paraDona(loja, {
     assunto: 'Sua loja foi aprovada — falta o pagamento',
     previa: 'Aprovada no contrato: a configuração abre depois do primeiro pagamento.',
@@ -309,11 +330,69 @@ async function enviarContratoVencendo(l) {
   });
 }
 
+async function enviarTesteAcabando(l) {
+  const r = await assinaturaComLoja(l.dados.assinaturaId);
+  if (!r || lojaFora(r.loja)) return descartar('loja não existe mais');
+  const { a, loja } = r;
+  if (a.status !== 'ativa' || a.pago_ate || a.checkout_assinatura || !a.teste_ate) {
+    return descartar('a loja já assinou ou o teste não está em curso');
+  }
+  return paraDona(loja, {
+    assunto: 'O teste grátis da sua loja termina amanhã',
+    previa: `O teste da ${loja.nome} vai até ${dataBr(a.teste_ate)}.`,
+    titulo: 'O teste grátis termina amanhã',
+    paragrafos: [
+      `O teste grátis da ${loja.nome} no Marketplace vai até ${dataBr(a.teste_ate)}.`,
+      `Para a loja continuar na vitrine, assine no cartão pelo painel (aba "Publicação & Assinatura"): ${reais(a.valor_mensal)} por mês, cobrados no momento da assinatura e depois todo mês.`,
+      'Sem assinatura, a loja sai da vitrine depois do teste e volta quando você assinar. Nada é apagado.',
+    ],
+    botao: { texto: 'Assinar pelo painel', url: painelDaLoja() },
+  });
+}
+
+async function enviarCobrancaFalhou(l) {
+  const r = await assinaturaComLoja(l.dados.assinaturaId);
+  if (!r || lojaFora(r.loja)) return descartar('loja não existe mais');
+  const { a, loja } = r;
+  if (a.status !== 'ativa' || !a.cobranca_falhou_em) return descartar('a cobrança já foi regularizada');
+  // O link de atualizar o cartão é montado AGORA (o token dele tem validade):
+  // nunca guardado na fila.
+  const link = a.checkout_id ? require('./checkout').linkRenovar({ ...a, documento: loja.documento }) : null;
+  return paraDona(loja, {
+    assunto: 'A mensalidade da sua loja não foi cobrada',
+    previa: 'O cartão recusou a cobrança da mensalidade da loja.',
+    titulo: 'A mensalidade não foi cobrada',
+    paragrafos: [
+      `O cartão recusou a cobrança da mensalidade da ${loja.nome} no Marketplace.`,
+      a.pago_ate
+        ? `A loja continua na vitrine durante a tolerância, até ${dataBr(somarDias(diaTexto(a.pago_ate), a.dias_tolerancia))}. Depois disso, sai sozinha até a cobrança entrar.`
+        : null,
+      'Para resolver, atualize o cartão pelo botão abaixo (ou pelo painel da loja). A assinatura antiga só é trocada quando o cartão novo for aprovado.',
+    ].filter(Boolean),
+    botao: link ? { texto: 'Atualizar o cartão', url: link } : { texto: 'Abrir o painel da loja', url: painelDaLoja() },
+  });
+}
+
 async function enviarForaDaVitrine(l) {
   const r = await assinaturaComLoja(l.dados.assinaturaId);
   if (!r || lojaFora(r.loja)) return descartar('loja não existe mais');
   const { a, loja } = r;
+  if (l.dados.motivo === 'teste') {
+    if (a.pago_ate || a.checkout_assinatura) return descartar('a loja já assinou');
+    return paraDona(loja, {
+      assunto: 'Sua loja saiu da vitrine',
+      previa: 'O teste grátis terminou sem assinatura.',
+      titulo: 'Sua loja saiu da vitrine',
+      paragrafos: [
+        `O teste grátis da ${loja.nome} terminou em ${dataBr(a.teste_ate)} sem assinatura, e a loja saiu da vitrine do Marketplace.`,
+        'Os seus pontos, fotos e pedidos continuam guardados no painel.',
+        'Para voltar, assine no cartão pelo painel (aba "Publicação & Assinatura"): a loja volta à vitrine assim que a primeira mensalidade for aprovada.',
+      ],
+      botao: { texto: 'Assinar pelo painel', url: painelDaLoja() },
+    });
+  }
   const vencida = l.dados.motivo === 'vencida';
+  const noCartao = Boolean(a.checkout_assinatura);
   return paraDona(loja, {
     assunto: 'Sua loja saiu da vitrine',
     previa: vencida ? 'O contrato da loja terminou.' : 'O pagamento do contrato está em atraso.',
@@ -324,8 +403,12 @@ async function enviarForaDaVitrine(l) {
         : `O pagamento do contrato da ${loja.nome} passou do prazo de tolerância e a loja saiu da vitrine do Marketplace.`,
       'Os seus espaços, formatos e pedidos continuam guardados no painel.',
       vencida
-        ? 'Para voltar, responda este e-mail ou fale com a Mostraí sobre um contrato novo.'
-        : 'Assim que o pagamento for registrado pela Mostraí, a loja volta sozinha. Dúvidas? É só responder este e-mail.',
+        ? noCartao
+          ? 'Para voltar, assine de novo pelo painel (aba "Publicação & Assinatura").'
+          : 'Para voltar, responda este e-mail ou fale com a Mostraí sobre um contrato novo.'
+        : noCartao
+          ? 'Atualize o cartão pelo painel da loja: assim que a cobrança entrar, a loja volta sozinha.'
+          : 'Assim que o pagamento for registrado pela Mostraí, a loja volta sozinha. Dúvidas? É só responder este e-mail.',
     ],
     botao: { texto: 'Ver a situação da loja', url: painelDaLoja() },
   });
@@ -343,6 +426,8 @@ const MODELOS = {
   loja_lead: { classe: 'operacional', enviar: enviarLead },
   loja_contrato_vencendo: { classe: 'transacional', enviar: enviarContratoVencendo },
   loja_fora_vitrine: { classe: 'transacional', enviar: enviarForaDaVitrine },
+  loja_teste_acabando: { classe: 'transacional', enviar: enviarTesteAcabando },
+  loja_cobranca_falhou: { classe: 'transacional', enviar: enviarCobrancaFalhou },
 };
 
 // ------------------------------------------------------------------ enfileirar
@@ -424,10 +509,11 @@ async function verificarContratos(agora = new Date()) {
        JOIN anunciantes a ON a.id = l.conta_id
       WHERE s.status = 'ativa' AND l.status = 'ativa' AND l.modalidade IN ('mensal', 'anual')
         AND l.anonimizada_em IS NULL AND a.excluido_em IS NULL AND NOT a.suspenso
-        AND s.inicio <= $1::date AND s.fim >= $1::date - $2::int`,
+        AND s.inicio <= $1::date AND s.fim >= $1::date - $2::int
+        AND s.teste_ate IS NULL AND s.checkout_assinatura IS NULL`,
     [hoje, JANELA_SAIDA_DIAS],
   );
-  const r = { vencendo: 0, vencidas: 0, inadimplentes: 0 };
+  const r = { vencendo: 0, vencidas: 0, inadimplentes: 0, ...(await verificarCartao(hoje)) };
   for (const s of rows) {
     const fim = diaTexto(s.fim);
     if (fim < hoje) {
@@ -459,7 +545,70 @@ async function verificarContratos(agora = new Date()) {
   return r;
 }
 
+// Assinatura no cartão (e o teste grátis): o contrato não "vence" — renova
+// sozinho todo mês. Os avisos são: teste terminando (1 dia antes), teste
+// acabado sem assinatura, e a saída por cobrança não aprovada (último dia
+// pago + tolerância) ou pelo fim do mês pago depois de cancelar.
+async function verificarCartao(hoje) {
+  const { rows } = await pool.query(
+    `SELECT s.id, s.loja_id, s.fim, s.pago_ate, s.teste_ate, s.dias_tolerancia, s.checkout_assinatura,
+            s.renovacao_cancelada_em
+       FROM assinaturas_loja s JOIN lojas l ON l.id = s.loja_id JOIN anunciantes a ON a.id = l.conta_id
+      WHERE s.status = 'ativa' AND l.status = 'ativa' AND l.anonimizada_em IS NULL
+        AND a.excluido_em IS NULL AND NOT a.suspenso
+        AND (s.teste_ate IS NOT NULL OR s.checkout_assinatura IS NOT NULL)
+        AND s.fim >= $1::date - $2::int`,
+    [hoje, JANELA_SAIDA_DIAS],
+  );
+  const r = { teste_acabando: 0, teste_encerrado: 0 };
+  for (const s of rows) {
+    if (!s.pago_ate && !s.checkout_assinatura) {
+      const teste = diaTexto(s.teste_ate);
+      if (teste === somarDias(hoje, 1) || teste === hoje) {
+        const q = await paraContaDaLoja(s.loja_id, 'loja_teste_acabando', `loja_teste_acabando:${s.id}`, {
+          assinaturaId: s.id,
+        });
+        if (q?.novo) r.teste_acabando++;
+      } else if (teste < hoje) {
+        const q = await paraContaDaLoja(s.loja_id, 'loja_fora_vitrine', `loja_fora_vitrine:${s.id}:teste`, {
+          assinaturaId: s.id,
+          motivo: 'teste',
+        });
+        if (q?.novo) r.teste_encerrado++;
+      }
+      continue;
+    }
+    if (!s.pago_ate || diaTexto(s.fim) >= hoje) continue;
+    const motivo = s.renovacao_cancelada_em ? 'vencida' : 'inadimplente';
+    const chave =
+      motivo === 'vencida'
+        ? `loja_fora_vitrine:${s.id}:vencida`
+        : `loja_fora_vitrine:${s.id}:inadimplente:${diaTexto(s.pago_ate)}`;
+    await paraContaDaLoja(s.loja_id, 'loja_fora_vitrine', chave, { assinaturaId: s.id, motivo });
+  }
+  return r;
+}
+
+const avisarCobrancaFalhou = (assinaturaId, chargeId) =>
+  pool
+    .query('SELECT loja_id FROM assinaturas_loja WHERE id = $1', [assinaturaId])
+    .then(({ rows }) =>
+      rows[0]
+        ? paraContaDaLoja(
+            rows[0].loja_id,
+            'loja_cobranca_falhou',
+            `loja_cobranca_falhou:${assinaturaId}:${String(chargeId || Date.now()).slice(0, 120)}`,
+            { assinaturaId },
+          )
+        : null,
+    )
+    .catch((err) => {
+      console.error(`aviso de cobrança recusada não entrou: ${outbox().sanitizar(err)}`);
+      return null;
+    });
+
 module.exports = {
+  avisarCobrancaFalhou,
   MODELOS,
   DIAS_AVISO_FIM,
   avisarCandidatura,

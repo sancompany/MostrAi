@@ -35,3 +35,8 @@
 .lojas-perfil-diff { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: .92rem; }
 .lojas-perfil-diff th, .lojas-perfil-diff td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; }
 .lojas-perfil-logo { max-width: 96px; max-height: 96px; border-radius: 8px; border: 1px solid var(--border); background: #fff; }
+
+/* Galeria da loja na ficha (migration 128): moderação. */
+.lojas-galeria { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin: 6px 0 12px; }
+.lojas-galeria figure { margin: 0; display: flex; flex-direction: column; gap: 4px; }
+.lojas-galeria img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); }

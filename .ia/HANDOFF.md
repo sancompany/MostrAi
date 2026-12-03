@@ -1,10 +1,64 @@
 # Current Handoff
 
 ## Updated
-2026-12-02 — **Marketplace: pacote da auditoria** (pedido do dono de
-01/12/2026), branch `claude/beautiful-faraday-cjq1nt-marketplace-melhorias`
-sobre `main` `81ec9f9`. Migration 127 (aditiva, só `lojas`). PR rascunho;
-merge, migration em produção e deploy **não autorizados ainda**.
+2026-12-03 — **Marketplace: consolidação final** (pedido do dono, "PROMPT
+MESTRE"), mesma branch/PR #174, junto da Etapa 1. Migration 129 (aditiva, só
+Marketplace, RLS nas 11 tabelas). Modelo comercial único: 3 planos mensais
+(Start/Essencial/Pro) só no cartão pelo San Checkout, 3 dias grátis SEM
+cartão a partir da aprovação (decisões do dono: "grátis sem cartão" e "admin
+aprova antes"); sem assinatura paga a loja sai da vitrine sozinha.
+`src/lojas/checkout.js`: `GET /plano/loja-<uuid>` e o webhook `assinatura`
+desviados pelo prefixo em `src/financeiro/routes.js` e `webhook-inbox.js`
+(única mudança na Core — UUID puro segue igual). Crédito idempotente por
+`chargeId`, recusa (e-mail com link `&renovar=`), cancelamento, estorno,
+conciliação horária (30 por volta, ordem aleatória). Painel aba 05 com a
+assinatura; ponto com duração/horários/WhatsApp/4 fotos; card da loja na
+página do ponto; métricas do Pro (`lojas_metricas_dia`, só contadores);
+seção do Marketplace na Home; Admin só aprova plano mensal. Termos §7 e
+Política reescritos (anteriores em `public/legal/*-2026-11.html` e
+`politica-de-privacidade-2026-12.html`). Testes:
+`tests/marketplace-consolidacao.test.js`.
+Não desfazer sem contexto: o teste é um só por loja (`assinarDeNovo` usa
+`semTeste`); depois de pago, plano não muda (cancelar + assinar de novo — o
+Checkout congela o valor); suspensão pelo Admin NÃO cancela o cartão
+(encerrar e cancelar contrato, sim). Local: a fila de curadoria do Admin
+mostra 300; o banco local de teste acumula pendentes entre rodadas e faz 4
+testes antigos falharem — no banco limpo passam.
+
+2026-12-03 — **Marketplace: Etapa 1 de refinamento** (pedido do dono), branch
+`claude/beautiful-faraday-cjq1nt-marketplace-melhorias` (PR #174). Migration
+128 (aditiva, só tabelas do Marketplace): `planos_loja`/`assinaturas_loja`
+com `limite_espacos` (NULL = ilimitado) e `nivel_destaque` (1–3); seed
+idempotente Start R$ 29/3/1, Essencial R$ 69/10/2, Pro R$ 99/ilimitado/3
+(mensais, 1 mês = "30 dias"); `lojas` com banner, galeria (jsonb ≤ 8),
+categoria, WhatsApp, endereço+coordenadas, horários, redes, site, cor
+secundária, SEO; RLS reafirmado nas 9 tabelas. Código: conta única → "Criar
+loja" (`destinoDeVolta` em `public/config.js`, lista fechada de rotas sem
+`.html`; CTAs na Home, menu público e painel da conta; `sugestao` da conta
+no formulário; razão social obrigatória só com CNPJ), limite de espaços no
+`criarEspaco`/`atualizarEspaco` com a loja travada, painel em 5 abas,
+pré-visualização (`/anunciante/minha-loja/previa`), página da loja
+institucional com WhatsApp e selo, vitrine ordenada por destaque. Testes em
+`tests/marketplace-etapa1.test.js`. Rodar os testes do Marketplace com
+`NODE_ENV=test` (senão o LISTEN do SSE segura o processo).
+Não desfazer sem contexto (provisório, a confirmar com o dono): loja por taxa
+com limite 3 e destaque 0 (`LIMITE_SEM_PLANO`; `config.limiteSemPlano` só é
+mexido em teste); galeria sem revisão prévia; banner, WhatsApp e slug
+curados. A Política de Privacidade não foi mexida (não pedido) — o inventário
+foi atualizado; pendência em docs/marketplace/README.md, item 9.
+
+2026-12-02 — **PUBLICADO: Marketplace, pacote da auditoria** (PR #173, squash
+`99be27a`, com autorização do dono). Backup antes do deploy:
+`/backups/mostrai-20261202-193340.sql.gz` (184 KB, conferido pelo script).
+Migration 127 aplicada pelo arranque do contêiner (7 colunas em `lojas`, CHECK
+do documento com o CNPJ alfanumérico, 2 CHECKs novos). Conferido depois do
+deploy: `/health` → `ok:true`, `/marketplace/api/estado` → `ativo:true`,
+`/planos` e `/pontos` byte a byte iguais aos de antes (Core intacta),
+`/sitemap.xml` com `/marketplace`, `/admin` atrás do Cloudflare Access. Em
+produção: 0 lojas e 0 planos de loja. O mesmo PR incluiu "Minha loja" seguindo
+a chave (`public/layout.js`, `data-mkt data-minha-loja`), `docs/marketplace/telas.md`
+(60 telas, 106 ligações) e a seção Marketplace de `docs/teia.md`.
+Detalhes do pacote (como era antes do merge):
 - E-mails pela fila (`src/lojas/emails.js`, modelos registrados em
   `src/email/outbox.js`): candidatura/espaço/perfil → Admin; aprovada/
   recusada, espaço revisado, perfil revisado, lead, contrato a 5 dias, fora

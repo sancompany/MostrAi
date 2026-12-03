@@ -4,10 +4,16 @@ const msg = document.getElementById('msg');
 // Quem veio de "Assinar X" na vitrine e já tem conta troca de tela pelo
 // "Entrar" do cabeçalho — sem o ?plano= ele perderia o plano escolhido no
 // caminho (o login sabe continuar pra confirmação quando o recebe).
+// O mesmo para o `?voltar=` (Marketplace: "Criar loja" sem sessão volta ao
+// formulário da loja depois de entrar ou criar a conta).
 (function levarPlanoProLogin() {
-  const plano = new URLSearchParams(window.location.search).get('plano');
+  const params = new URLSearchParams(window.location.search);
+  const plano = params.get('plano');
+  const voltar = window.destinoDeVolta(params.get('voltar'));
   const entrar = document.querySelector('header.site nav a[href="/anunciante/login.html"]');
-  if (plano && entrar) entrar.href = `/anunciante/login.html?plano=${encodeURIComponent(plano)}`;
+  if (!entrar) return;
+  if (plano) entrar.href = `/anunciante/login.html?plano=${encodeURIComponent(plano)}`;
+  else if (voltar) entrar.href = `/anunciante/login.html?voltar=${encodeURIComponent(voltar)}`;
 })();
 // Link de indicação (?ref=, gerado em public/creditos.js): mostra de quem
 // veio a indicação antes de a pessoa preencher (29/09/2026). O nome vem de
@@ -115,8 +121,11 @@ form.addEventListener('submit', async (e) => {
     msg.className = 'form-msg ok';
     // Cadastro já loga a sessão (ver POST /anunciantes/cadastro) — direto
     // pro painel, sem passar pela tela de login de novo.
-    const plano = new URLSearchParams(window.location.search).get('plano');
-    window.location.href = plano ? `/anunciante/confirmar-plano.html?plano=${plano}` : '/anunciante/painel.html';
+    const params = new URLSearchParams(window.location.search);
+    const plano = params.get('plano');
+    window.location.href = plano
+      ? `/anunciante/confirmar-plano.html?plano=${plano}`
+      : window.destinoDeVolta(params.get('voltar')) || '/anunciante/painel.html';
   } catch {
     msg.textContent = 'Não foi possível criar a conta agora. Tente novamente.';
     msg.className = 'form-msg err';
