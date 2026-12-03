@@ -6,12 +6,12 @@
   const esc = (v) => window.esc(v ?? '');
 
   const TIPOS = {
-    tela_indoor: 'Tela indoor',
+    tela_indoor: 'Tela ou mídia indoor',
     painel_led: 'Painel de LED',
     totem: 'Totem',
-    outdoor: 'Outdoor',
+    outdoor: 'Outdoor, placa ou frontlight',
     empena: 'Empena',
-    outro: 'Outro',
+    outro: 'Outro formato',
   };
   const PERIODO = { dia: 'dia', semana: 'semana', mes: 'mês' };
 

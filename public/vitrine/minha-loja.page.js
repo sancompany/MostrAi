@@ -180,7 +180,7 @@
     const vivos = espacos.filter((e) => e.status !== 'arquivado' || e.bloqueado_admin_em);
     if (!vivos.length) {
       $('listaEspacos').innerHTML =
-        '<p class="empty-state">Nenhum espaço ainda. Cadastre o primeiro: tela, painel, totem, outdoor ou empena.</p>';
+        '<p class="empty-state">Nenhum espaço ainda. Cadastre o primeiro: outdoor, placa de rodovia, frontlight, empena, totem, painel de LED ou tela.</p>';
       return;
     }
     $('listaEspacos').innerHTML = `<div class="pontos-grid vitrine-grid">${vivos

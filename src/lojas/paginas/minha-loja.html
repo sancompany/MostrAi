@@ -80,10 +80,10 @@
             <form class="card u-m-0 u-mw-livre form-loja" data-aba-form="comercial" novalidate>
               <div class="field-row">
                 <div class="u-col"><label for="pCategoria">Categoria</label><input id="pCategoria" name="categoria" maxlength="60" list="sugestoesCategoria" placeholder="Ex.: Mídia exterior"></div>
-                <div class="u-col"><label for="pSubcategoria">Subcategoria</label><input id="pSubcategoria" name="subcategoria" maxlength="60" placeholder="Ex.: Painéis de LED"></div>
+                <div class="u-col"><label for="pSubcategoria">Subcategoria</label><input id="pSubcategoria" name="subcategoria" maxlength="60" placeholder="Ex.: Outdoor e placas de rodovia"></div>
               </div>
               <datalist id="sugestoesCategoria">
-                <option value="Mídia exterior (DOOH)"><option value="Mídia indoor"><option value="Painéis de LED"><option value="Outdoor e empena"><option value="Totens e telas"><option value="Agência de publicidade">
+                <option value="Mídia exterior (OOH)"><option value="Mídia exterior digital (DOOH)"><option value="Outdoor e empena"><option value="Placas de beira de pista e rodovia"><option value="Frontlight e backlight"><option value="Painéis de LED"><option value="Totens e telas"><option value="Mídia indoor"><option value="Agência de publicidade">
               </datalist>
               <div class="field-row">
                 <div class="u-col-2"><label for="pEndereco">Endereço</label><input id="pEndereco" name="endereco" maxlength="200" placeholder="Rua, número, bairro"></div>
@@ -149,7 +149,7 @@
               </div>
               <div>
                 <label for="pSeoTitulo">Título para o Google e o WhatsApp <span class="u-fw-400" data-conta="pSeoTitulo">0/70</span></label>
-                <input id="pSeoTitulo" name="seo_titulo" maxlength="70" placeholder="Ex.: Painéis de LED no centro de Matão">
+                <input id="pSeoTitulo" name="seo_titulo" maxlength="70" placeholder="Ex.: Outdoors e painéis de LED em Matão">
               </div>
               <div>
                 <label for="pSeoDescricao">Descrição para o Google e o WhatsApp <span class="u-fw-400" data-conta="pSeoDescricao">0/160</span></label>
@@ -206,7 +206,7 @@
             </div>
             <button type="button" class="btn primary mini" id="btnNovoEspaco">Novo espaço</button>
           </div>
-          <p class="u-dim u-fs-78">Cada espaço passa pela aprovação da Mostraí antes de entrar na vitrine. Depois de aprovado, mudar nome, tipo, endereço, foto, preço ou formatos pede nova aprovação.</p>
+          <p class="u-dim u-fs-78">Cadastre qualquer espaço de publicidade: tela digital ou painel de LED, outdoor de lona, placa de beira de pista ou de rodovia, frontlight, empena, totem ou mídia indoor. Cada espaço passa pela aprovação da Mostraí antes de entrar na vitrine. Depois de aprovado, mudar nome, tipo, endereço, foto, preço ou formatos pede nova aprovação.</p>
           <p class="aviso-trava" id="avisoTrava" hidden></p>
           <div id="listaEspacos"><p class="empty-state">Carregando...</p></div>
         </section>
@@ -233,13 +233,14 @@
         <button type="button" class="modal-x" data-fechar aria-label="Fechar">×</button>
       </div>
       <div class="dlg-espaco-corpo">
+        <p class="u-dim u-fs-78 u-m-0">Vale tela digital ou outdoor físico/estático. Informe as medidas, onde fica, fotos do local e, quando fizer sentido, a duração e os horários de exibição — num outdoor de lona, a duração é o período da veiculação (ex.: 14 dias).</p>
         <p class="aviso-trava" id="avisoRevisao" hidden>Espaço aprovado: mudar nome, tipo, endereço, coordenadas ou preço manda o espaço de volta para a aprovação da Mostraí (ele sai da vitrine até a revisão). Descrição, benefícios, medidas, fluxo e disponibilidade mudam na hora.</p>
         <div class="field-row">
-          <div class="u-col-2"><label for="eNome">Nome</label><input id="eNome" name="nome" maxlength="80" required placeholder="Ex.: Painel de LED da Av. Central"></div>
+          <div class="u-col-2"><label for="eNome">Nome</label><input id="eNome" name="nome" maxlength="80" required placeholder="Ex.: Outdoor da Rodovia SP-310, km 230"></div>
           <div class="u-col"><label for="eTipo">Tipo</label><select id="eTipo" name="tipo" required></select></div>
         </div>
         <div class="field-row" id="linhaSlug">
-          <div class="u-col"><label for="eSlug">Endereço do espaço</label><input id="eSlug" name="slug" maxlength="60" pattern="[a-z0-9-]+" placeholder="painel-av-central"></div>
+          <div class="u-col"><label for="eSlug">Endereço do espaço</label><input id="eSlug" name="slug" maxlength="60" pattern="[a-z0-9-]+" placeholder="outdoor-sp310-km230"></div>
         </div>
         <div>
           <label for="eDescricao">Descrição</label>
@@ -265,12 +266,12 @@
           <div class="u-col"><label for="eLng">Longitude <span class="u-fw-400">*opcional</span></label><input id="eLng" name="longitude" inputmode="decimal" placeholder="-48.3658"></div>
         </div>
         <div class="field-row">
-          <div class="u-col"><label for="eMedidas">Medidas</label><input id="eMedidas" name="medidas" maxlength="80" placeholder="Ex.: 3 x 2 m"></div>
+          <div class="u-col"><label for="eMedidas">Medidas</label><input id="eMedidas" name="medidas" maxlength="80" placeholder="Ex.: 9 x 3 m (outdoor) ou 3 x 2 m (painel)"></div>
           <div class="u-col"><label for="eFluxo">Fluxo estimado por mês</label><input id="eFluxo" name="fluxo_estimado_mensal" inputmode="numeric"></div>
         </div>
         <div class="field-row">
-          <div class="u-col"><label for="eDuracaoAnuncio">Duração do anúncio <span class="u-fw-400">*opcional</span></label><input id="eDuracaoAnuncio" name="duracao_anuncio" maxlength="80" placeholder="Ex.: 15 s por inserção, ou 30 dias"></div>
-          <div class="u-col"><label for="eHorarioExibicao">Horários de exibição <span class="u-fw-400">*opcional</span></label><input id="eHorarioExibicao" name="horario_exibicao" maxlength="120" placeholder="Ex.: todos os dias, 6h às 23h"></div>
+          <div class="u-col"><label for="eDuracaoAnuncio">Duração do anúncio <span class="u-fw-400">*opcional</span></label><input id="eDuracaoAnuncio" name="duracao_anuncio" maxlength="80" placeholder="Ex.: 15 s por inserção (tela) ou 14 dias (lona)"></div>
+          <div class="u-col"><label for="eHorarioExibicao">Horários de exibição <span class="u-fw-400">*opcional</span></label><input id="eHorarioExibicao" name="horario_exibicao" maxlength="120" placeholder="Ex.: 6h às 23h, ou iluminado das 18h às 6h"></div>
         </div>
         <div class="field-row">
           <div class="u-col"><label for="eWhatsapp">WhatsApp deste ponto <span class="u-fw-400">*vazio = o da loja</span></label><input id="eWhatsapp" name="whatsapp" type="tel" maxlength="20" placeholder="(16) 99999-9999"></div>
