@@ -33,7 +33,8 @@
       [categoria, [l.cidade, l.uf].filter(Boolean).join('/')].filter(Boolean).join(' — ') || 'Marketplace';
     // Nota da loja = média das avaliações aprovadas dos pontos dela.
     const av = l.avaliacao || {};
-    $('lojaSelos').innerHTML = `${V.seloDoPlano(l.selo)} ${V.estrelas({ nota: av.nota ?? 5, avaliacoes_total: av.total, novo: !av.total })}`;
+    $('lojaSelos').innerHTML =
+      `${V.seloDoPlano(l.selo)} ${V.estrelas({ nota: av.nota ?? 5, avaliacoes_total: av.total, novo: !av.total })}`;
     $('lojaDescricao').textContent = l.descricao || '';
     $('lojaLogo').innerHTML = l.logo_url
       ? `<img src="${esc(l.logo_url)}" alt="">`

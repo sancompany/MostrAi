@@ -108,7 +108,10 @@
   // painel — o texto de cada plano mora num lugar só.
   const moeda = (v) => Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
   function recursosDoPlano(p) {
-    const r = [p.limite_espacos ? `Até ${p.limite_espacos} pontos ativos` : 'Pontos ilimitados', 'Vitrine + botão de WhatsApp'];
+    const r = [
+      p.limite_espacos ? `Até ${p.limite_espacos} pontos ativos` : 'Pontos ilimitados',
+      'Vitrine + botão de WhatsApp',
+    ];
     if (Number(p.nivel_destaque) === 2) r.push('Selo Loja Verificada', 'Prioridade na vitrine sobre o Start');
     if (Number(p.nivel_destaque) >= 3) {
       r.push('Selo Pro', 'Topo da vitrine', 'Métricas de visualizações e cliques no WhatsApp');
@@ -117,7 +120,10 @@
   }
   // `escolha`: nome do campo de rádio (formulário); sem ele, card informativo.
   function cartaoDePlano(p, { escolha = null, marcado = false, atual = false } = {}) {
-    const teste = Number(p.dias_teste) > 0 ? `<p class="plano-teste">${esc(p.dias_teste)} dias grátis + assinatura mensal no cartão</p>` : '';
+    const teste =
+      Number(p.dias_teste) > 0
+        ? `<p class="plano-teste">${esc(p.dias_teste)} dias grátis + assinatura mensal no cartão</p>`
+        : '';
     const corpo = `<span class="plano-nome">${esc(p.nome)}${Number(p.nivel_destaque) >= 3 ? ' <span class="badge selo-plano selo-plano-pro">Mais completo</span>' : ''}${atual ? ' <span class="badge">Plano atual</span>' : ''}</span>
       <span class="plano-preco"><b>${esc(moeda(p.valor_mensal))}</b>/mês</span>
       ${teste}

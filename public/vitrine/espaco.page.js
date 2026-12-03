@@ -39,7 +39,8 @@
       e.whatsapp_contato,
       `Olá! Vi o ponto "${e.nome}" no Marketplace da Mostraí e quero saber sobre anunciar nele.`,
     );
-    $('espacoAcoes').innerHTML = `${zap ? `<a class="btn primary mini btn-whatsapp" id="btnWhatsapp" href="${esc(zap)}" target="_blank" rel="noopener">Falar no WhatsApp</a>` : ''}${V.linkDoMapa(e)}<a class="btn ${zap ? 'ghost' : 'primary'} mini" href="#secaoContato">Pedir orçamento</a>`;
+    $('espacoAcoes').innerHTML =
+      `${zap ? `<a class="btn primary mini btn-whatsapp" id="btnWhatsapp" href="${esc(zap)}" target="_blank" rel="noopener">Falar no WhatsApp</a>` : ''}${V.linkDoMapa(e)}<a class="btn ${zap ? 'ghost' : 'primary'} mini" href="#secaoContato">Pedir orçamento</a>`;
     // Clique no WhatsApp conta para as métricas do plano Pro (só um número no
     // dia; nada de quem clicou). sendBeacon não segura a navegação.
     $('btnWhatsapp')?.addEventListener('click', () => {
