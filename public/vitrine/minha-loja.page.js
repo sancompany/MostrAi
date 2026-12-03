@@ -51,8 +51,13 @@
     ],
     aguardando_pagamento: [
       'pendente',
-      'Aprovada — aguardando o pagamento',
-      'A Mostraí aprovou a sua loja no contrato abaixo. Combine o pagamento com a Mostraí: assim que ele for registrado, o painel libera o perfil, os espaços e a vitrine.',
+      'Aprovada — falta assinar',
+      'A Mostraí aprovou a sua loja. Assine o plano no cartão na aba "05 Publicação & plano": a 1ª mensalidade é cobrada na hora, e o painel libera o perfil, os pontos e a vitrine.',
+    ],
+    teste_encerrado: [
+      'err',
+      'O teste grátis acabou',
+      'A loja saiu da vitrine. Para voltar, assine o plano no cartão na aba "05 Publicação & plano" — a 1ª mensalidade é cobrada na hora da assinatura.',
     ],
     suspensa: ['err', 'Loja suspensa pela Mostraí', ''],
     encerrada: ['err', 'Loja encerrada', 'O contrato terminou. Fale com a Mostraí para voltar.'],
@@ -64,7 +69,11 @@
     ],
     aguardando_inicio: ['pendente', 'Contrato ainda não começou', ''],
     vencida: ['err', 'Contrato vencido', 'A loja saiu da vitrine. Fale com a Mostraí para renovar.'],
-    inadimplente: ['err', 'Pagamento em atraso', 'A loja saiu da vitrine até o pagamento ser registrado pela Mostraí.'],
+    inadimplente: [
+      'err',
+      'Pagamento em atraso',
+      'A loja saiu da vitrine até a mensalidade entrar. Se o cartão recusou, atualize o cartão na aba "05 Publicação & plano".',
+    ],
   };
 
   function desenharSituacao(l) {
@@ -88,12 +97,16 @@
           <div><dt>Plano</dt><dd>${esc(a.modalidade === 'anual' ? 'Anual+' : 'Mensal')} · ${esc(a.prazo_meses)} ${Number(a.prazo_meses) === 1 ? 'mês' : 'meses'}</dd></div>
           <div><dt>Valor</dt><dd>${esc(moeda(a.valor_mensal))} por mês</dd></div>
           <div><dt>Vigência</dt><dd>${dia(a.inicio)} a ${dia(a.fim)}</dd></div>
-          <div><dt>Pago até</dt><dd>${a.pago_ate ? dia(a.pago_ate) : 'nenhum pagamento registrado'}</dd></div>
+          <div><dt>Pago até</dt><dd>${a.pago_ate ? dia(a.pago_ate) : a.teste_ate ? `teste grátis até ${dia(a.teste_ate)}` : 'nenhum pagamento registrado'}</dd></div>
         </dl>`
           : '';
+    const cob = l.cobranca || {};
+    if (l.situacao === 'na_vitrine' && cob.em_teste) {
+      texto = `Teste grátis: ${cob.teste_dias_restantes === 1 ? 'último dia' : `faltam ${cob.teste_dias_restantes} dias`} (até ${dia(cob.teste_ate)}). Para continuar na vitrine depois, assine no cartão na aba "05 Publicação & plano".`;
+    }
     const pagar =
-      l.situacao === 'aguardando_pagamento'
-        ? '<p class="u-m-0"><a class="btn primary mini" href="/contato.html">Falar com a Mostraí sobre o pagamento</a></p>'
+      cob.pode_assinar || (cob.pode_atualizar_cartao && cob.cobranca_falhou)
+        ? '<p class="u-m-0"><button type="button" class="btn primary mini" data-ir-aba="publicacao">Ver assinatura</button></p>'
         : '';
     $('situacaoLoja').innerHTML = `
       <div class="loja-situacao loja-situacao-${tipo}">
@@ -293,7 +306,12 @@
     ev.preventDefault();
     abrirAba(ABAS[(atual + (ev.key === 'ArrowRight' ? 1 : ABAS.length - 1)) % ABAS.length], true);
   });
-  abrirAba((window.location.hash || '').replace('#aba-', ''));
+  const abaPedida = new URLSearchParams(window.location.search).get('aba');
+  abrirAba(abaPedida || (window.location.hash || '').replace('#aba-', ''));
+  document.addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-ir-aba]');
+    if (b) abrirAba(b.dataset.irAba, true);
+  });
 
   function desenharRevisaoDoPerfil(l) {
     const aviso = $('avisoPerfilRevisao');
@@ -353,11 +371,87 @@
     $('btnAddGaleria').hidden = fotos.length >= 8;
   }
 
+  const moedaBR = (v) => Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  const diasTexto = (n) => (n === 1 ? 'último dia' : `faltam ${n} dias`);
+
+  // O estado da cobrança vem pronto do servidor (ficha.cobranca): aqui só se
+  // traduz em texto e botões. Quem decide se pode é o servidor (409 se não).
+  function textoDaCobranca(c, l) {
+    if (!c.tem_assinatura) {
+      return c.pode_assinar_de_novo
+        ? '<p class="u-m-0">Sem assinatura ativa: a loja está fora da vitrine. Escolha um plano abaixo para assinar de novo.</p>'
+        : '<p class="u-m-0">Sem plano contratado.</p>';
+    }
+    const linhas = [];
+    if (c.em_teste) {
+      linhas.push(
+        `<p class="assinatura-teste"><b>Teste grátis: ${esc(diasTexto(c.teste_dias_restantes))}</b> (até ${esc(dia(c.teste_ate))}). A loja fica na vitrine sem cobrança até lá.</p>`,
+        `<p class="u-m-0">Para continuar depois do teste, assine no cartão: a 1ª mensalidade (${esc(moedaBR(c.valor_mensal))}) é cobrada no momento da assinatura, e as seguintes todo mês. Sem assinatura, a loja sai da vitrine no fim do teste — nada é cobrado automaticamente.</p>`,
+      );
+    } else if (c.teste_encerrado) {
+      linhas.push(
+        `<p class="u-m-0"><b>O teste grátis acabou em ${esc(dia(c.teste_ate))}</b> e a loja saiu da vitrine. Assine no cartão para voltar: a 1ª mensalidade (${esc(moedaBR(c.valor_mensal))}) é cobrada na hora.</p>`,
+      );
+    } else if (c.no_cartao) {
+      linhas.push(
+        `<dl class="loja-contrato"><div><dt>Assinatura</dt><dd>No cartão · ${esc(moedaBR(c.valor_mensal))}/mês</dd></div>
+          <div><dt>Pago até</dt><dd>${esc(dia(c.pago_ate))}</dd></div>
+          <div><dt>${c.renovacao_cancelada ? 'Na vitrine até' : 'Próxima cobrança'}</dt><dd>${esc(dia(c.renovacao_cancelada ? c.fim : c.proxima_cobranca))}</dd></div></dl>`,
+      );
+      if (c.renovacao_cancelada) {
+        linhas.push(
+          `<p class="u-m-0">Renovação cancelada: não há novas cobranças, e a loja fica na vitrine até ${esc(dia(c.fim))}.</p>`,
+        );
+      }
+      if (c.cobranca_falhou) {
+        linhas.push(
+          '<p class="aviso-trava">O cartão recusou a última cobrança. Atualize o cartão para a loja não sair da vitrine quando a tolerância acabar.</p>',
+        );
+      }
+    } else if (c.pago_ate) {
+      linhas.push(`<p class="u-m-0">Pago até ${esc(dia(c.pago_ate))} (registrado pela Mostraí).</p>`);
+    } else if (l.status === 'aguardando_pagamento' || c.pode_assinar) {
+      linhas.push(
+        `<p class="u-m-0">Falta assinar no cartão: a 1ª mensalidade (${esc(moedaBR(c.valor_mensal))}) é cobrada no momento da assinatura, e a loja entra na vitrine assim que o pagamento é confirmado.</p>`,
+      );
+    }
+    if (c.pode_assinar && !c.cartao_disponivel) {
+      linhas.push(
+        '<p class="aviso-trava">O pagamento no cartão está indisponível agora. Tente mais tarde ou fale com a Mostraí pelo <a href="/contato.html">contato</a>.</p>',
+      );
+    }
+    return linhas.join('');
+  }
+
+  function botoesDaCobranca(c) {
+    const b = [];
+    if (c.pode_assinar && c.cartao_disponivel) {
+      b.push(
+        `<button type="button" class="btn primary" data-assinatura="checkout">Assinar no cartão · ${esc(moedaBR(c.valor_mensal))}/mês</button>`,
+      );
+    }
+    if (c.pode_atualizar_cartao && c.cartao_disponivel) {
+      b.push(
+        `<button type="button" class="btn ${c.cobranca_falhou ? 'primary' : 'ghost'} mini" data-assinatura="cartao">Atualizar cartão</button>`,
+      );
+    }
+    if (c.pode_cancelar) {
+      b.push(
+        '<button type="button" class="btn perigo-sutil mini" data-assinatura="cancelar">Cancelar renovação</button>',
+      );
+    }
+    return b.join('');
+  }
+
   async function desenharPublicacao(l) {
     const p = l.plano || {};
+    const c = l.cobranca || {};
     const SIT = {
-      na_vitrine: 'Na vitrine (pública)',
-      aguardando_pagamento: 'Aprovada — aguardando o pagamento',
+      na_vitrine: c.em_teste ? 'Na vitrine (teste grátis)' : 'Na vitrine (pública)',
+      aguardando_pagamento: 'Aprovada — falta assinar',
+      teste_encerrado: 'Fora da vitrine — teste grátis encerrado',
+      inadimplente: 'Fora da vitrine — pagamento em atraso',
+      vencida: 'Fora da vitrine — assinatura encerrada',
       rascunho: 'Em preparação',
       suspensa: 'Suspensa pela Mostraí',
       encerrada: 'Encerrada',
@@ -371,23 +465,109 @@
       <div><dt>Modalidade</dt><dd>${esc(MODALIDADE_TEXTO[l.modalidade] || '—')}</dd></div>
       <div><dt>Plano</dt><dd>${plano}</dd></div>
       <div><dt>Pontos ativos</dt><dd>${esc(p.espacos_ativos ?? 0)}${p.limite_espacos ? ` de ${esc(p.limite_espacos)}` : ''}</dd></div>`;
+    // Loja antiga "por taxa" não tem assinatura: a caixa some.
+    $('caixaAssinatura').hidden = l.modalidade === 'taxa' && !c.tem_assinatura;
+    $('estadoAssinatura').innerHTML = textoDaCobranca(c, l);
+    $('acoesAssinatura').innerHTML = botoesDaCobranca(c);
+    $('notaPlanos').textContent = c.pode_trocar_plano
+      ? 'Antes da primeira cobrança, troque de plano à vontade: o novo vale na hora (o limite de pontos precisa caber no plano escolhido).'
+      : c.no_cartao && !c.renovacao_cancelada
+        ? 'Assinatura no cartão não muda de valor: para trocar de plano, cancele a renovação e, quando o mês pago acabar, assine o novo plano aqui.'
+        : '';
     try {
       const planos = await api('/marketplace/api/planos');
-      const moeda = (v) => Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+      const atual = c.plano_id || p.plano_id;
       $('planosDisponiveis').innerHTML = planos
-        .filter((x) => x.modalidade === 'mensal')
-        .map(
-          (x) => `<div class="loja-plano${x.id === p.plano_id ? ' loja-plano-atual' : ''}">
-            <b>${esc(x.nome)}</b> <span>${moeda(x.valor_mensal)}/mês</span>
-            <small>${x.limite_espacos ? `até ${esc(x.limite_espacos)} pontos` : 'pontos ilimitados'}${x.nivel_destaque >= 2 ? ` · selo ${x.nivel_destaque === 3 ? 'Pro' : 'Verificada'}` : ''} · destaque nível ${esc(x.nivel_destaque)}</small>
-            ${x.id === p.plano_id ? '<span class="badge badge-ok">seu plano</span>' : ''}
-          </div>`,
-        )
+        .map((x) => {
+          let botao = '';
+          if (c.pode_assinar_de_novo) {
+            botao = `<button type="button" class="btn ${x.id === atual ? 'primary' : 'ghost'} mini" data-plano-op="nova" data-plano="${esc(x.id)}">Assinar o ${esc(x.nome)}</button>`;
+          } else if (c.pode_trocar_plano && x.id !== atual) {
+            botao = `<button type="button" class="btn ghost mini" data-plano-op="plano" data-plano="${esc(x.id)}">Trocar para o ${esc(x.nome)}</button>`;
+          }
+          return `<div class="plano-home">${V.cartaoDePlano(x, { atual: x.id === atual })}${botao}</div>`;
+        })
         .join('');
     } catch {
       $('planosDisponiveis').innerHTML = '';
     }
+    desenharMetricas(p);
   }
+
+  async function desenharMetricas(p) {
+    const caixa = $('caixaMetricas');
+    caixa.hidden = Number(p.nivel_destaque) !== 3;
+    if (caixa.hidden) return;
+    try {
+      const m = await api('/conta/loja/metricas');
+      const linhas = (m.por_ponto || [])
+        .map(
+          (x) =>
+            `<tr><td>${esc(x.nome || 'Página da loja')}</td><td>${esc(x.visualizacoes)}</td><td>${esc(x.cliques_whatsapp)}</td></tr>`,
+        )
+        .join('');
+      $('metricasLoja').innerHTML = `<div class="metricas-grade">
+          <div class="metrica"><b>${esc(m.total?.visualizacoes ?? 0)}</b> visualizações</div>
+          <div class="metrica"><b>${esc(m.total?.cliques_whatsapp ?? 0)}</b> cliques no WhatsApp</div>
+        </div>
+        ${linhas ? `<div class="metricas-rolagem"><table class="tabela-metricas"><thead><tr><th>Página</th><th>Visualizações</th><th>Cliques no WhatsApp</th></tr></thead><tbody>${linhas}</tbody></table></div>` : '<p class="u-dim u-m-0">Ainda sem visitas registradas.</p>'}
+        <p class="u-dim u-fs-78 u-m-0">Contagem desde ${esc(dia(m.desde))}. Só contadores por dia: sem IP, sem cookie, sem identificar quem visitou.</p>`;
+    } catch (err) {
+      $('metricasLoja').innerHTML = `<p class="form-msg err">${esc(err.message)}</p>`;
+    }
+  }
+
+  // Ações da assinatura. Assinar e atualizar cartão levam ao San Checkout (a
+  // volta cai em ?aba=publicacao e o painel recarrega o estado).
+  async function acaoDaAssinatura(caminho, corpo, b) {
+    const msg = $('msgAssinatura');
+    b.disabled = true;
+    msg.className = 'form-msg';
+    msg.textContent = 'Aguarde...';
+    try {
+      const r = await api(caminho, { method: 'POST', body: JSON.stringify(corpo || {}) });
+      if (r.checkoutUrl) {
+        msg.textContent = 'Abrindo o pagamento seguro...';
+        window.location.assign(r.checkoutUrl);
+        return;
+      }
+      await carregar();
+      abrirAba('publicacao');
+      return r;
+    } catch (err) {
+      b.disabled = false;
+      msg.className = 'form-msg err';
+      msg.textContent = err.message;
+    }
+  }
+  $('aba-publicacao').addEventListener('click', async (ev) => {
+    const b = ev.target.closest('[data-assinatura], [data-plano-op]');
+    if (!b || b.disabled) return;
+    const acao = b.dataset.assinatura;
+    if (acao === 'checkout') return acaoDaAssinatura('/conta/loja/assinatura/checkout', null, b);
+    if (acao === 'cartao') return acaoDaAssinatura('/conta/loja/assinatura/cartao', null, b);
+    if (acao === 'cancelar') {
+      if (
+        !window.confirm(
+          'Cancelar a renovação? Não haverá novas cobranças, e a loja fica na vitrine até o fim do mês já pago.',
+        )
+      )
+        return;
+      const r = await acaoDaAssinatura('/conta/loja/assinatura/cancelar', null, b);
+      if (r) informar(`Renovação cancelada. A loja fica na vitrine até ${dia(r.fim)}.`);
+      return;
+    }
+    const plano = b.dataset.plano;
+    if (b.dataset.planoOp === 'plano') {
+      const r = await acaoDaAssinatura('/conta/loja/assinatura/plano', { plano_loja_id: plano }, b);
+      if (r) informar('Plano trocado.');
+      return;
+    }
+    if (b.dataset.planoOp === 'nova') {
+      const r = await acaoDaAssinatura('/conta/loja/assinatura/nova', { plano_loja_id: plano }, b);
+      if (r) informar('Plano escolhido. Agora assine no cartão para a loja voltar à vitrine.');
+    }
+  });
 
   function desenharPerfil(l) {
     for (const form of document.querySelectorAll('.form-loja')) preencherForm(form, l);
@@ -508,6 +688,9 @@
         'preco',
         'periodo_preco',
         'disponibilidade',
+        'duracao_anuncio',
+        'horario_exibicao',
+        'whatsapp',
       ]) {
         if (formEspaco[campo]) formEspaco[campo].value = espaco[campo] ?? '';
       }
@@ -516,8 +699,59 @@
       formEspaco.cidade.value = LOJA.cidade || '';
       formEspaco.uf.value = LOJA.uf || '';
     }
+    desenharFotosExtra();
     dlg.showModal();
   }
+
+  // Fotos além da principal (até 4): só no ponto já salvo (precisa do id).
+  function desenharFotosExtra() {
+    const bloco = $('blocoFotosExtra');
+    bloco.hidden = !editando;
+    if (!editando) return;
+    const fotos = editando.fotos_urls || [];
+    $('fotosExtraPainel').innerHTML = fotos
+      .map(
+        (u) => `<figure class="u-m-0"><img src="${esc(u)}" alt="Foto extra de ${esc(editando.nome)}" loading="lazy">
+          <button type="button" class="btn perigo-sutil mini" data-tirar-foto-extra="${esc(u)}">Remover</button></figure>`,
+      )
+      .join('');
+    $('btnAddFotoExtra').hidden = fotos.length >= 4;
+  }
+  $('btnAddFotoExtra').addEventListener('click', () => $('arqFotoExtra').click());
+  async function mexerNaFotoExtra(fazer) {
+    const msg = formEspaco.querySelector('[data-msg]');
+    msg.className = 'form-msg';
+    msg.textContent = 'Enviando...';
+    try {
+      const r = await fazer();
+      editando = { ...editando, fotos_urls: r.fotos_urls || [] };
+      desenharFotosExtra();
+      msg.textContent = r.revisao_exigida ? REVISAO : 'Fotos atualizadas.';
+      msg.className = 'form-msg ok';
+      carregar();
+    } catch (err) {
+      msg.textContent = err.message;
+      msg.className = 'form-msg err';
+    }
+  }
+  $('arqFotoExtra').addEventListener('change', (ev) => {
+    const arq = ev.target.files[0];
+    ev.target.value = '';
+    if (!arq || !editando) return;
+    const corpo = new FormData();
+    corpo.append('arquivo', arq);
+    mexerNaFotoExtra(() => api(`/conta/loja/espacos/${editando.id}/fotos`, { method: 'POST', body: corpo }));
+  });
+  $('fotosExtraPainel').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-tirar-foto-extra]');
+    if (!b || !editando) return;
+    mexerNaFotoExtra(() =>
+      api(`/conta/loja/espacos/${editando.id}/fotos`, {
+        method: 'DELETE',
+        body: JSON.stringify({ url: b.dataset.tirarFotoExtra }),
+      }),
+    );
+  });
   dlg.querySelectorAll('[data-fechar]').forEach((b) => b.addEventListener('click', () => dlg.close()));
 
   const slugDe = (t) =>
@@ -545,6 +779,7 @@
       .map((b) => b.trim())
       .filter(Boolean);
     if (dados.preco) dados.preco = String(dados.preco).replace(',', '.');
+    if (dados.whatsapp) dados.whatsapp = String(dados.whatsapp).replace(/\D/g, '');
     if (dados.latitude) dados.latitude = String(dados.latitude).replace(',', '.');
     if (dados.longitude) dados.longitude = String(dados.longitude).replace(',', '.');
     msg.textContent = 'Salvando...';

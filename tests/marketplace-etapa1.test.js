@@ -64,7 +64,8 @@ const CANDIDATURA = (extra = {}) => ({
   cidade: 'Matão',
   uf: 'SP',
   descricao: 'Painéis no centro',
-  modalidade: 'mensal',
+  // Modelo comercial único (consolidação): a candidatura escolhe o plano.
+  plano_loja_id: 'start',
   ...extra,
 });
 
@@ -89,7 +90,7 @@ async function lojaNoPlano(planoId, extra = {}) {
 
 async function lojaPorTaxa(extra = {}) {
   const conta = await novaConta();
-  const cand = await lojas.candidatarLoja(conta.id, CANDIDATURA({ modalidade: 'taxa', ...extra }));
+  const cand = await lojas.candidatarLoja(conta.id, CANDIDATURA({ modalidade: 'taxa', plano_loja_id: null, ...extra }));
   await lojas.aprovarLoja(cand.id, { taxa_percentual: 10 }, ADMIN);
   return { conta, lojaId: cand.id, slug: cand.slug };
 }
@@ -573,13 +574,22 @@ test('aba 01 e 03: banner (curado) e galeria (direta, até 8) sem EXIF/GPS; remo
   }
 });
 
-test('aba 05: a dona no aguardo do pagamento vê a prévia, mas não configura; a prévia mostra espaço ainda não publicado', async () => {
+test('aba 05: a dona no aguardo do pagamento (plano sem teste) vê a prévia, mas não configura; a prévia mostra espaço ainda não publicado', async () => {
   process.env.MARKETPLACE_ATIVO = '1';
   const app = await subirApp();
   try {
     const conta = await novaConta();
     const cand = await lojas.candidatarLoja(conta.id, CANDIDATURA());
-    await lojas.aprovarCandidatura(cand.id, { plano_loja_id: 'start', inicio: hojeComercial() }, ADMIN);
+    // Plano sem teste grátis (dias_teste = 0): o gate antigo, aguardando o 1º pagamento.
+    const semTeste = await lojas.criarPlano({
+      id: `sem-teste-${sufixo()}`,
+      nome: 'Sem teste',
+      modalidade: 'mensal',
+      prazo_meses: 1,
+      valor_mensal: 29,
+      limite_espacos: 3,
+    });
+    await lojas.aprovarCandidatura(cand.id, { plano_loja_id: semTeste.id, inicio: hojeComercial() }, ADMIN);
     const daDona = { 'x-conta': String(conta.id) };
     const previa = await app.chamar('GET', '/conta/loja/previa', null, daDona);
     assert.strictEqual(previa.status, 200);

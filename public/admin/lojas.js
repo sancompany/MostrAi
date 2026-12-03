@@ -71,60 +71,45 @@
   };
   const pct = (v) => `${Number(v ?? 0).toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%`;
 
-  // Aprovação comercial (migration 126): a mesma tela para a candidatura e para
-  // a loja criada pela Mostraí. Por taxa → percentual da Mostraí e a loja fica
-  // ativa; mensal/anual → plano da modalidade e a loja espera o pagamento.
+  // Aprovação comercial (consolidação, 03/12/2026): modelo único — a loja
+  // nova entra num dos planos mensais (Start, Essencial, Pro), já com o plano
+  // que a dona escolheu na candidatura marcado. Plano com dias de teste: a
+  // loja fica ativa na hora e os dias grátis começam no início do contrato;
+  // depois, a dona assina no cartão pelo painel. "Por taxa" e "Anual+" seguem
+  // só para as lojas antigas (o servidor recusa na aprovação nova).
   function aprovarModal(loja, planos, aoConcluir) {
-    const ativos = planos.filter((p) => p.ativo);
-    const opcoesPlano = (mod) =>
-      ativos
-        .filter((p) => p.modalidade === mod)
-        .map(
-          (p) =>
-            `<option value="${esc(p.id)}">${esc(p.nome)} · ${esc(p.prazo_meses)} ${Number(p.prazo_meses) === 1 ? 'mês' : 'meses'} · ${fmt(p.valor_mensal)}/mês</option>`,
-        )
-        .join('');
-    const pedida = loja.modalidade_solicitada || 'taxa';
-    const { dlg, form } = formularioModal({
+    const mensais = planos.filter((p) => p.ativo && p.modalidade === 'mensal' && Number(p.prazo_meses) === 1);
+    const pedido = loja.plano_solicitado;
+    const opcoes = mensais
+      .map(
+        (p) =>
+          `<option value="${esc(p.id)}"${p.id === pedido ? ' selected' : ''}>${esc(p.nome)} · ${fmt(p.valor_mensal)}/mês${Number(p.dias_teste) ? ` · ${esc(p.dias_teste)} dias grátis` : ''}${p.id === pedido ? ' (escolhido pela loja)' : ''}</option>`,
+      )
+      .join('');
+    const { form } = formularioModal({
       titulo: `Aprovar ${loja.nome}`,
       botao: 'Aprovar',
       campos: `
         ${campo('aprSlug', 'Endereço da loja (/loja/…)', 'name="slug" required maxlength="40" pattern="[a-z0-9-]+"', loja.slug)}
-        <div><label for="aprModalidade">Modalidade${loja.modalidade_solicitada ? ` <span class="u-fw-400">(pedida: ${esc(MODALIDADE[loja.modalidade_solicitada])})</span>` : ''}</label>
-          <select id="aprModalidade" name="modalidade">${Object.entries(MODALIDADE)
-            .map(([v, r]) => `<option value="${v}"${v === pedida ? ' selected' : ''}>${esc(r)}</option>`)
-            .join('')}</select></div>
-        <div data-so="taxa">${campo('aprPct', 'Percentual da Mostraí por venda (%)', 'name="taxa_percentual" inputmode="decimal" placeholder="Ex.: 8"')}
-          <p class="u-dim u-fs-78 u-m-0">Sem mensalidade. Vale para as vendas pela plataforma (San Checkout V2); a tarifa do meio de pagamento de cada pedido é da loja, sem isenção. A loja fica ativa na hora.</p></div>
-        <div data-so="contrato"><label for="aprPlano">Plano de loja</label><select id="aprPlano" name="plano_loja_id"></select>
-          ${campo('aprInicio', 'Início do contrato', 'name="inicio" type="date"', new Date().toISOString().slice(0, 10))}
-          <p class="u-dim u-fs-78 u-m-0">A loja fica em "aguardando pagamento" (fora da vitrine, com o painel só para leitura e a configuração fechada) até você registrar o primeiro pagamento na ficha.</p></div>`,
+        <div><label for="aprPlano">Plano de loja${pedido ? ` <span class="u-fw-400">(escolhido: ${esc(pedido)})</span>` : ''}</label>
+          <select id="aprPlano" name="plano_loja_id" required>${opcoes || '<option value="">— crie um plano mensal —</option>'}</select></div>
+        ${campo('aprInicio', 'Início do contrato (os dias grátis contam daqui)', 'name="inicio" type="date"', new Date().toISOString().slice(0, 10))}
+        <p class="u-dim u-fs-78 u-m-0">Com dias grátis, a loja fica ativa na hora, sem cartão. No fim do teste, sem a assinatura paga no cartão (que a dona faz no painel, pelo San Checkout), ela sai da vitrine sozinha. Sem dias grátis, a loja espera a 1ª mensalidade no cartão.</p>`,
       aoEnviar: async (dados) => {
-        if (dados.modalidade === 'taxa') {
-          delete dados.plano_loja_id;
-          delete dados.inicio;
-          if (dados.taxa_percentual) dados.taxa_percentual = String(dados.taxa_percentual).replace(',', '.');
-        } else delete dados.taxa_percentual;
+        dados.modalidade = 'mensal';
         const r = await enviar(
           loja.candidatura_em ? `/admin/lojas/candidaturas/${loja.id}/aprovar` : `/admin/lojas/${loja.id}/aprovar`,
           'POST',
           dados,
         );
-        toast(r.status === 'ativa' ? 'Loja aprovada e ativa.' : 'Loja aprovada — aguardando o pagamento.');
+        toast(
+          r.status === 'ativa'
+            ? 'Loja aprovada e ativa (teste grátis começou).'
+            : 'Loja aprovada — aguardando a assinatura no cartão.',
+        );
         await aoConcluir();
       },
     });
-    const sel = dlg.querySelector('#aprModalidade');
-    const ajustar = () => {
-      const mod = sel.value;
-      dlg.querySelector('[data-so="taxa"]').hidden = mod !== 'taxa';
-      dlg.querySelector('[data-so="contrato"]').hidden = mod === 'taxa';
-      const planoSel = dlg.querySelector('#aprPlano');
-      planoSel.innerHTML =
-        mod === 'taxa' ? '' : opcoesPlano(mod) || '<option value="">— crie um plano desta modalidade —</option>';
-    };
-    sel.addEventListener('change', ajustar);
-    ajustar();
     return form;
   }
 
@@ -342,7 +327,7 @@
       : `<p class="u-dim">${l.modalidade_solicitada ? `Pediu ${esc(MODALIDADE[l.modalidade_solicitada])}. ` : ''}As condições são definidas na aprovação.</p>`;
     const avisoPagamento =
       l.status === 'aguardando_pagamento'
-        ? '<p class="aviso-info">Aprovada no contrato: a loja está fora da vitrine e com a configuração fechada até você registrar o primeiro pagamento (botão abaixo). A dona vê no painel as instruções de pagamento.</p>'
+        ? '<p class="aviso-info">Aprovada: a loja está fora da vitrine e com a configuração fechada até a 1ª mensalidade entrar — a dona assina no cartão pelo painel (San Checkout). Pagamento combinado por fora: registre-o no botão abaixo.</p>'
         : '';
     const contrato = a
       ? `<dl class="lojas-kv">
@@ -350,6 +335,8 @@
           <div><dt>Valor</dt><dd>${fmt(a.valor_mensal)} / mês${Number(a.taxa_percentual) ? ` · taxa ${esc(a.taxa_percentual)}% (só quando houver venda)` : ''}</dd></div>
           <div><dt>Vigência</dt><dd>${dia(a.inicio)} a ${dia(a.fim)}</dd></div>
           <div><dt>Pago até</dt><dd>${a.pago_ate ? dia(a.pago_ate) : 'nada pago ainda'} · tolerância ${esc(a.dias_tolerancia)} dias</dd></div>
+          ${a.teste_ate ? `<div><dt>Teste grátis</dt><dd>até ${dia(a.teste_ate)}</dd></div>` : ''}
+          <div><dt>Cartão (San Checkout)</dt><dd>${a.checkout_assinatura ? `assinatura ativa${a.renovacao_cancelada_em ? ` · renovação cancelada em ${dia(a.renovacao_cancelada_em)}` : ''}${a.cobranca_falhou_em ? ` · <b>cobrança recusada em ${dia(a.cobranca_falhou_em)}</b>` : ''}` : a.checkout_id ? 'ainda não assinou' : 'fora do cartão (contrato antigo)'}</dd></div>
         </dl>
         <div class="lojas-botoes">
           <button type="button" class="btn primary mini" data-pagamento="${a.id}">Registrar pagamento</button>
@@ -708,6 +695,9 @@
             ${campo('plLimite', 'Limite de pontos ativos (vazio = ilimitado)', 'name="limite_espacos" inputmode="numeric"', p?.limite_espacos ?? '')}
           </div>
           <div class="campos">
+            ${campo('plTeste', 'Dias de teste grátis (0 = sem teste; só no 1º contrato da loja)', 'name="dias_teste" inputmode="numeric"', p?.dias_teste ?? 0)}
+          </div>
+          <div class="campos">
             <div><label for="plDestaque">Destaque na vitrine</label><select id="plDestaque" name="nivel_destaque">${[
               [1, 'Nível 1 — Start'],
               [2, 'Nível 2 — Essencial (selo Verificada)'],
@@ -804,7 +794,7 @@
             <div><dt>WhatsApp</dt><dd>${esc(c.telefone || '—')}</dd></div>
             <div><dt>E-mail</dt><dd>${esc(c.email || '—')}</dd></div>
             <div><dt>Cidade</dt><dd>${esc([c.cidade, c.uf].filter(Boolean).join('/') || '—')}</dd></div>
-            <div><dt>Modalidade pedida</dt><dd>${esc(MODALIDADE[c.modalidade_solicitada] || 'não informada')}</dd></div>
+            <div><dt>Plano escolhido</dt><dd>${esc(c.plano_solicitado || (c.modalidade_solicitada ? MODALIDADE[c.modalidade_solicitada] : 'não informado'))}</dd></div>
           </dl>
           ${c.descricao ? `<p class="lojas-candidatura-desc">${esc(c.descricao)}</p>` : ''}
           <p class="u-dim u-m-0">Endereço sugerido: /loja/${esc(c.slug)}</p>

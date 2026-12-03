@@ -30,8 +30,14 @@ const RETENCAO_DIAS = { processado: 30, morto: 90 };
 
 // Processadores por tipo — objeto (e não chamada direta) pra que o teste
 // consiga simular falha sem mexer na lógica financeira.
+// O aviso de assinatura de LOJA do Marketplace (`planoId` com prefixo
+// `loja-`, src/lojas/checkout.js) vai para o módulo das lojas; o resto, o
+// caminho de sempre da Core.
 const processadores = {
-  assinatura: (payload) => require('./san-checkout').processarWebhookAssinatura(payload),
+  assinatura: (payload) =>
+    require('../lojas/checkout').ehDaLoja(payload?.planoId)
+      ? require('../lojas/checkout').processarWebhook(payload)
+      : require('./san-checkout').processarWebhookAssinatura(payload),
   pedido: (payload) => require('./san-checkout').processarWebhookPedido(payload),
 };
 

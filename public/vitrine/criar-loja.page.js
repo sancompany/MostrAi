@@ -39,8 +39,14 @@
 
   // Conta única: o formulário já vem com o que a conta tem (nome, CPF/CNPJ,
   // telefone, cidade/UF, e-mail). Só preenche campo vazio; a pessoa confere.
+  // O telefone da conta (celular) vira a sugestão do WhatsApp.
   function preencher(sugestao) {
-    for (const [campo, valor] of Object.entries(sugestao || {})) {
+    const s = { ...(sugestao || {}) };
+    if (s.telefone && !s.whatsapp) {
+      s.whatsapp = s.telefone;
+      delete s.telefone;
+    }
+    for (const [campo, valor] of Object.entries(s)) {
       const el = form.elements[campo];
       if (el && !el.value && valor) el.value = valor;
     }
@@ -67,9 +73,14 @@
       return;
     }
     const MOD = { taxa: 'Por taxa', mensal: 'Contrato mensal', anual: 'Contrato Anual+' };
+    const pedido = c.plano_solicitado_nome
+      ? `<p>Plano escolhido: <b>${esc(c.plano_solicitado_nome)}</b>, com 3 dias grátis a partir da aprovação.</p>`
+      : c.modalidade_solicitada
+        ? `<p>Modalidade pedida: <b>${esc(MOD[c.modalidade_solicitada])}</b>.</p>`
+        : '';
     estado.innerHTML = `<div class="loja-situacao loja-situacao-pendente"><h1>Candidatura em análise</h1>
-      ${c.modalidade_solicitada ? `<p>Modalidade pedida: <b>${esc(MOD[c.modalidade_solicitada])}</b>.</p>` : ''}
-      <p>Recebemos o cadastro de <b>${esc(c.nome)}</b> em ${esc(window.dataBR(c.candidatura_em))}. A Mostraí confere os dados e entra em contato para combinar o plano.</p>
+      ${pedido}
+      <p>Recebemos o cadastro de <b>${esc(c.nome)}</b> em ${esc(window.dataBR(c.candidatura_em))}. A Mostraí confere os dados e avisa por e-mail quando a loja for aprovada — o teste grátis começa nesse dia.</p>
       <p class="u-dim">Endereço sugerido da loja: /loja/${esc(c.slug)} (a Mostraí confirma na aprovação).</p></div>`;
   }
 
@@ -82,24 +93,19 @@
     }
   }
 
-  // Os planos de verdade (Start, Essencial, Pro), do banco: aparecem dentro
-  // da opção "Contrato mensal". Sem plano anual ativo, a opção Anual+ some
-  // (a aprovação não teria plano para escolher).
+  // Os 3 planos (Start, Essencial, Pro), do banco — o modelo comercial único:
+  // mensal, no cartão, com os dias grátis. `?plano=pro` (vindo da Home) já
+  // deixa o plano marcado.
+  const planoDaUrl = new URLSearchParams(window.location.search).get('plano');
   fetch(`${API_BASE_URL}/marketplace/api/planos`)
     .then((r) => (r.ok ? r.json() : []))
     .catch(() => [])
     .then((planos) => {
-      const moeda = (v) => Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-      const mensais = planos.filter((p) => p.modalidade === 'mensal');
-      $('planosMensais').innerHTML = mensais.length
-        ? `<br>${mensais
-            .map(
-              (p) =>
-                `<b>${esc(p.nome)}</b> ${moeda(p.valor_mensal)}/mês · ${p.limite_espacos ? `até ${esc(p.limite_espacos)} pontos` : 'pontos ilimitados'}`,
-            )
-            .join('<br>')}`
-        : '';
-      $('opcaoAnual').hidden = !planos.some((p) => p.modalidade === 'anual');
+      $('planosEscolha').innerHTML = planos.length
+        ? planos
+            .map((p) => window.VITRINE.cartaoDePlano(p, { escolha: 'plano_loja_id', marcado: p.id === planoDaUrl }))
+            .join('')
+        : '<p class="form-msg err">Não foi possível carregar os planos agora. Recarregue a página.</p>';
     });
 
   // Prévia do endereço, só para orientar (quem decide é o servidor e o Admin).
@@ -122,8 +128,8 @@
     const dados = Object.fromEntries(new FormData(form));
     for (const k of Object.keys(dados)) if (dados[k] === '') dados[k] = null;
     if (dados.uf) dados.uf = dados.uf.toUpperCase();
-    if (!dados.nome || !dados.documento || !dados.telefone || !dados.cidade || !dados.uf || !dados.modalidade) {
-      msg.textContent = 'Preencha nome fantasia, CNPJ ou CPF, WhatsApp, cidade, UF e escolha a modalidade.';
+    if (!dados.nome || !dados.documento || !dados.whatsapp || !dados.cidade || !dados.uf || !dados.plano_loja_id) {
+      msg.textContent = 'Preencha nome fantasia, CNPJ ou CPF, WhatsApp, cidade, UF e escolha o plano.';
       msg.className = 'form-msg err';
       return;
     }

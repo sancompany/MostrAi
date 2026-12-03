@@ -27,12 +27,45 @@
         : '',
     ].filter(Boolean);
     $('espacoMedidas').textContent = medidas.join(' · ');
-    $('espacoAcoes').innerHTML =
-      `${V.linkDoMapa(e)}<a class="btn primary mini" href="#secaoContato">Tenho interesse</a>`;
+    // Consolidação (03/12/2026): o que o anunciante pergunta primeiro.
+    const ficha = [
+      ['Duração do anúncio', e.duracao_anuncio],
+      ['Horários de exibição', e.horario_exibicao],
+      ['Preço médio', V.precoTexto(e)],
+    ].filter(([, v]) => v);
+    $('espacoFicha').innerHTML = ficha.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('');
+    // "Falar no WhatsApp": o número do ponto, ou o da loja; mensagem com o nome do ponto.
+    const zap = V.linkWhatsapp(
+      e.whatsapp_contato,
+      `Olá! Vi o ponto "${e.nome}" no Marketplace da Mostraí e quero saber sobre anunciar nele.`,
+    );
+    $('espacoAcoes').innerHTML = `${zap ? `<a class="btn primary mini btn-whatsapp" id="btnWhatsapp" href="${esc(zap)}" target="_blank" rel="noopener">Falar no WhatsApp</a>` : ''}${V.linkDoMapa(e)}<a class="btn ${zap ? 'ghost' : 'primary'} mini" href="#secaoContato">Pedir orçamento</a>`;
+    // Clique no WhatsApp conta para as métricas do plano Pro (só um número no
+    // dia; nada de quem clicou). sendBeacon não segura a navegação.
+    $('btnWhatsapp')?.addEventListener('click', () => {
+      try {
+        navigator.sendBeacon?.(
+          `${base}/whatsapp`,
+          new Blob([JSON.stringify({ espaco: espacoSlug })], { type: 'application/json' }),
+        );
+      } catch {
+        // métrica nunca atrapalha o contato
+      }
+    });
+    const fotos = e.fotos_urls || [];
+    $('blocoFotos').hidden = !fotos.length;
+    $('espacoFotosExtra').innerHTML = fotos.map((u) => V.foto(u, e.nome)).join('');
+    // O card da loja: logo, nome, selo, cidade/UF, avaliação e o link.
+    const av = loja.avaliacao || { nota: 5, total: 0, nova: true };
+    $('cartaoLoja').innerHTML = `<div class="loja-cartao-topo">${V.logoDaLoja(loja.logo_url, loja.nome)}
+        <div><b class="loja-cartao-nome">${esc(loja.nome)}</b> ${V.seloDoPlano(loja.selo)}
+        ${loja.cidade ? `<p class="u-dim u-m-0">${esc(loja.cidade)}${loja.uf ? `/${esc(loja.uf)}` : ''}</p>` : ''}</div></div>
+      <p class="u-m-0">${V.estrelas({ nota: av.nota, avaliacoes_total: av.total, novo: av.nova })} <span class="u-dim u-fs-78">avaliação da loja</span></p>
+      <a class="btn ghost mini" href="/loja/${encodeURIComponent(slug)}">Ver loja completa</a>`;
     $('espacoDescricao').textContent = e.descricao || 'A loja ainda não escreveu uma descrição para este espaço.';
     $('notaInicial').hidden = !e.novo;
     V.ligarCompartilhar($('btnCompartilhar'), {
-      titulo: `${e.nome} — ${loja.nome}`,
+      titulo: `${e.nome} · ${loja.nome}`,
       texto: `${e.nome} (${V.TIPOS[e.tipo] || e.tipo}) no Marketplace da Mostraí`,
       msg: $('msgCompartilhar'),
     });

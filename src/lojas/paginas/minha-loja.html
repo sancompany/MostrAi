@@ -168,9 +168,20 @@
                 <a class="btn primary mini" href="/anunciante/minha-loja/previa" target="_blank" rel="noopener">Pré-visualizar a página</a>
                 <a class="btn ghost mini" id="linkPublico" href="#" target="_blank" rel="noopener" hidden>Ver página pública</a>
               </div>
-              <h3 class="loja-subtitulo-painel">Planos da Mostraí</h3>
-              <div class="loja-planos" id="planosDisponiveis"></div>
-              <p class="u-dim u-fs-78 u-m-0">Para mudar de plano, fale com a Mostraí pelo <a href="/contato.html">contato</a>.</p>
+            </div>
+            <div class="card u-m-0 u-mw-livre assinatura-caixa" id="caixaAssinatura">
+              <h3 class="loja-subtitulo-painel u-m-0">Assinatura</h3>
+              <div id="estadoAssinatura" aria-live="polite"></div>
+              <div class="espaco-acoes" id="acoesAssinatura"></div>
+              <p class="form-msg" id="msgAssinatura" role="status" aria-live="polite"></p>
+              <h3 class="loja-subtitulo-painel">Planos</h3>
+              <div class="planos-grade" id="planosDisponiveis"></div>
+              <p class="u-dim u-fs-78 u-m-0" id="notaPlanos"></p>
+              <p class="u-dim u-fs-78 u-m-0">Pagamento só no cartão, pelo San Checkout: os dados do cartão são digitados na janela segura do processador de pagamento e não passam pela Mostraí.</p>
+            </div>
+            <div class="card u-m-0 u-mw-livre" id="caixaMetricas" hidden>
+              <h3 class="loja-subtitulo-painel u-m-0">Métricas dos últimos 30 dias <span class="badge selo-plano selo-plano-pro">Pro</span></h3>
+              <div id="metricasLoja"></div>
             </div>
             <form class="card u-m-0 u-mw-livre form-loja" data-aba-form="cadastro" novalidate>
               <fieldset class="loja-cadastro" id="blocoCadastro">
@@ -258,8 +269,21 @@
           <div class="u-col"><label for="eFluxo">Fluxo estimado por mês</label><input id="eFluxo" name="fluxo_estimado_mensal" inputmode="numeric"></div>
         </div>
         <div class="field-row">
-          <div class="u-col"><label for="ePreco">Preço de referência (R$) <span class="u-fw-400">*os formatos detalham</span></label><input id="ePreco" name="preco" inputmode="decimal" placeholder="Vazio = sob consulta"></div>
+          <div class="u-col"><label for="eDuracaoAnuncio">Duração do anúncio <span class="u-fw-400">*opcional</span></label><input id="eDuracaoAnuncio" name="duracao_anuncio" maxlength="80" placeholder="Ex.: 15 s por inserção, ou 30 dias"></div>
+          <div class="u-col"><label for="eHorarioExibicao">Horários de exibição <span class="u-fw-400">*opcional</span></label><input id="eHorarioExibicao" name="horario_exibicao" maxlength="120" placeholder="Ex.: todos os dias, 6h às 23h"></div>
+        </div>
+        <div class="field-row">
+          <div class="u-col"><label for="eWhatsapp">WhatsApp deste ponto <span class="u-fw-400">*vazio = o da loja</span></label><input id="eWhatsapp" name="whatsapp" type="tel" maxlength="20" placeholder="(16) 99999-9999"></div>
+        </div>
+        <div class="field-row">
+          <div class="u-col"><label for="ePreco">Preço médio (R$) <span class="u-fw-400">*vazio = "Sob consulta"</span></label><input id="ePreco" name="preco" inputmode="decimal" placeholder="Vazio = sob consulta"></div>
           <div class="u-col"><label for="ePeriodo">Por</label><select id="ePeriodo" name="periodo_preco"><option value="">—</option><option value="dia">dia</option><option value="semana">semana</option><option value="mes">mês</option></select></div>
+        </div>
+        <div id="blocoFotosExtra" hidden>
+          <p class="u-m-0"><b>Mais fotos do ponto</b> <span class="u-dim u-fs-78">até 4, além da principal · sem localização nem dados do aparelho</span></p>
+          <div class="espaco-fotos-extra" id="fotosExtraPainel"></div>
+          <button type="button" class="btn ghost mini" id="btnAddFotoExtra">Adicionar foto</button>
+          <input type="file" id="arqFotoExtra" accept="image/jpeg,image/png,image/webp" hidden>
         </div>
         <p class="form-msg" data-msg role="status" aria-live="polite"></p>
       </div>

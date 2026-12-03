@@ -6,6 +6,7 @@ const { operadorDaRequisicao } = require('../lib/operador');
 const { limiteTentativas, limitePorBaldes } = require('../lib/limite-tentativas');
 const { comSemTransformacao } = require('../lib/html-sem-transformacao');
 const repo = require('./repository');
+const checkout = require('./checkout');
 
 // Marketplace de Lojas. Quatro portas:
 //   /admin/lojas/*            Admin (já atrás do requireAdminSession de server.js)
@@ -101,8 +102,18 @@ const dadosDaAprovacao = (b = {}) => ({
   plano_loja_id: b.plano_loja_id,
   inicio: b.inicio,
 });
+// Modelo comercial único (consolidação, 03/12/2026): contratação nova é só
+// pelos planos mensais no cartão. "Por taxa" e "Anual+" seguem valendo para
+// as lojas que já estão neles (o repositório e o banco aceitam), mas a
+// aprovação pelo Admin não abre loja nova neles.
+function soPlanoMensal(b = {}) {
+  if (b.modalidade && b.modalidade !== 'mensal') {
+    throw new repo.ErroLoja('contratação nova é só pelos planos mensais (Start, Essencial ou Pro)');
+  }
+  return { ...dadosDaAprovacao(b), modalidade: 'mensal' };
+}
 router.post('/admin/lojas/candidaturas/:id/aprovar', async (req, res) =>
-  res.json(await repo.aprovarLoja(id(req.params.id), dadosDaAprovacao(req.body), autor(req))),
+  res.json(await repo.aprovarLoja(id(req.params.id), soPlanoMensal(req.body), autor(req))),
 );
 router.post('/admin/lojas/candidaturas/:id/recusar', async (req, res) =>
   res.json(await repo.recusarCandidatura(id(req.params.id), req.body?.motivo, autor(req))),
@@ -126,12 +137,24 @@ router.get('/admin/lojas/:id', async (req, res) => {
 router.patch('/admin/lojas/:id', async (req, res) =>
   res.json(await repo.atualizarLoja(id(req.params.id), req.body || {}, autor(req))),
 );
-router.post('/admin/lojas/:id/status', async (req, res) =>
-  res.json(await repo.mudarStatus(id(req.params.id), req.body?.status, req.body?.motivo, autor(req))),
-);
+// Encerrar a loja para também a cobrança no cartão — no Checkout PRIMEIRO
+// (falhou = nada muda e o Admin vê o erro).
+router.post('/admin/lojas/:id/status', async (req, res) => {
+  const lojaId = id(req.params.id);
+  if (req.body?.status === 'encerrada') await pararCobrancaNoCartao(lojaId, autor(req), 'loja encerrada pela Mostraí');
+  res.json(await repo.mudarStatus(lojaId, req.body?.status, req.body?.motivo, autor(req)));
+});
+async function pararCobrancaNoCartao(lojaId, quem, motivo) {
+  const a = await repo.assinaturaAtiva(lojaId);
+  if (!a?.checkout_assinatura || a.renovacao_cancelada_em) return;
+  const { rows } = await require('../db/pool').query('SELECT documento FROM lojas WHERE id = $1', [lojaId]);
+  if (!checkout.configurado()) throw new repo.ErroLoja('o Checkout está indisponível — tente de novo', 503);
+  await checkout.cancelarNaFonte({ ...a, documento: rows[0]?.documento });
+  await checkout.marcarRenovacaoCancelada(a.id, quem, motivo);
+}
 // A mesma aprovação para a loja criada pela Mostraí ("Nova loja"), na ficha.
 router.post('/admin/lojas/:id/aprovar', async (req, res) =>
-  res.json(await repo.aprovarLoja(id(req.params.id), dadosDaAprovacao(req.body), autor(req))),
+  res.json(await repo.aprovarLoja(id(req.params.id), soPlanoMensal(req.body), autor(req))),
 );
 // Condições comerciais de uma loja já aprovada (percentual da taxa ou modalidade).
 router.post('/admin/lojas/:id/condicoes', async (req, res) =>
@@ -160,9 +183,15 @@ router.post('/admin/lojas/:id/assinaturas', async (req, res) =>
 router.post('/admin/lojas/assinaturas/:id/pagamentos', async (req, res) =>
   res.status(201).json(await repo.registrarPagamento(id(req.params.id), req.body || {}, autor(req))),
 );
-router.post('/admin/lojas/assinaturas/:id/cancelar', async (req, res) =>
-  res.json(await repo.cancelarAssinatura(id(req.params.id), req.body?.motivo, autor(req))),
-);
+router.post('/admin/lojas/assinaturas/:id/cancelar', async (req, res) => {
+  const assinaturaId = id(req.params.id);
+  // Assinatura viva no cartão: a cobrança para no Checkout antes.
+  const { rows } = await require('../db/pool').query('SELECT loja_id FROM assinaturas_loja WHERE id = $1', [
+    assinaturaId,
+  ]);
+  if (rows[0]) await pararCobrancaNoCartao(rows[0].loja_id, autor(req), 'assinatura cancelada pela Mostraí');
+  res.json(await repo.cancelarAssinatura(assinaturaId, req.body?.motivo, autor(req)));
+});
 router.get('/admin/lojas/:id/contatos', async (req, res) => res.json(await repo.contatosDaLoja(id(req.params.id))));
 // Moderação: bloquear tira da vitrine e trava a republicação pela dona;
 // liberar destrava (o espaço segue pausado até ela publicar).
@@ -219,8 +248,12 @@ router.get('/conta/loja/candidatura', exigirConta, async (req, res) => {
   const candidatura = await repo.candidaturaDaConta(req.session.anuncianteId);
   res.json({ candidatura, sugestao: candidatura ? null : await repo.sugestaoDaConta(req.session.anuncianteId) });
 });
+// Modelo comercial único: a candidatura escolhe um dos planos mensais (Start,
+// Essencial, Pro). "Por taxa" e "Anual+" não entram em loja nova.
 router.post('/conta/loja/candidatura', exigirConta, limiteTentativas, async (req, res) => {
-  const loja = await repo.candidatarLoja(req.session.anuncianteId, req.body || {});
+  const { modalidade: _m, ...dados } = req.body || {};
+  if (!dados.plano_loja_id) throw new repo.ErroLoja('escolha um dos planos: Start, Essencial ou Pro');
+  const loja = await repo.candidatarLoja(req.session.anuncianteId, dados);
   res.status(201).json({ id: loja.id, slug: loja.slug, status: loja.status });
 });
 
@@ -285,6 +318,53 @@ router.patch('/conta/loja/formatos/:formato', dona, async (req, res) =>
 router.delete('/conta/loja/formatos/:formato', dona, async (req, res) =>
   res.json(await repo.removerFormato(req.lojaId, id(req.params.formato), autorDaConta(req))),
 );
+// Fotos extras do ponto (até 4, além da principal) — como a principal: EXIF
+// fora, redimensionada, e a nova derruba a aprovação.
+router.post('/conta/loja/espacos/:espaco/fotos', dona, receberImagem, async (req, res) =>
+  res
+    .status(201)
+    .json(
+      await repo.gravarImagem(
+        'espaco-foto',
+        { lojaId: req.lojaId, espacoId: id(req.params.espaco), autor: autorDaConta(req) },
+        req.file.buffer,
+      ),
+    ),
+);
+router.delete('/conta/loja/espacos/:espaco/fotos', dona, async (req, res) =>
+  res.json(await repo.removerFotoDoEspaco(req.lojaId, id(req.params.espaco), req.body?.url, autorDaConta(req))),
+);
+
+// Assinatura (aba 05). Plano: troca livre antes do primeiro pagamento.
+// Assinar: o link do San Checkout (cartão; a 1ª mensalidade sai na hora).
+// Cartão: o link para trocar o cartão (cobrança recusada). Cancelar: a
+// renovação para e a loja fica até o fim do mês pago. Assinar de novo: depois
+// que o contrato acabou. Nenhum id vem da requisição — só a própria loja.
+router.post('/conta/loja/assinatura/plano', exigirDonaDaLoja, limiteTentativas, async (req, res) =>
+  res.json(repo.semOperador(await repo.trocarPlanoDaDona(req.lojaId, req.body?.plano_loja_id, autorDaConta(req)))),
+);
+router.post('/conta/loja/assinatura/checkout', exigirDonaDaLoja, limiteTentativas, async (req, res) =>
+  res.json(await checkout.iniciarAssinatura(req.lojaId, autorDaConta(req))),
+);
+router.post('/conta/loja/assinatura/cartao', exigirDonaDaLoja, limiteTentativas, async (req, res) =>
+  res.json(await checkout.linkDoCartao(req.lojaId)),
+);
+router.post('/conta/loja/assinatura/cancelar', exigirDonaDaLoja, limiteTentativas, async (req, res) => {
+  const r = await checkout.cancelarRenovacao(req.lojaId, autorDaConta(req));
+  res.json({ cancelada: true, fim: r.fim });
+});
+router.post('/conta/loja/assinatura/nova', exigirDonaDaLoja, limiteTentativas, async (req, res) =>
+  res.json(repo.semOperador(await repo.assinarDeNovo(req.lojaId, req.body?.plano_loja_id, autorDaConta(req)))),
+);
+// Métricas (plano Pro): visualizações e cliques no WhatsApp dos últimos 30 dias.
+router.get('/conta/loja/metricas', exigirDonaDaLoja, async (req, res) => {
+  const plano = await repo.planoDaLoja(req.lojaId);
+  if (plano?.nivel_destaque !== 3) {
+    return res.status(403).json({ erro: 'as métricas de cliques e visualizações são do plano Pro' });
+  }
+  res.json(await repo.metricasDaLoja(req.lojaId));
+});
+
 router.get('/conta/loja/contatos', exigirDonaDaLoja, async (req, res) =>
   res.json(await repo.contatosDaLoja(req.lojaId)),
 );
@@ -294,6 +374,10 @@ router.post('/conta/loja/contatos/:contato/lido', exigirDonaDaLoja, async (req, 
 router.post('/conta/loja/contatos/:contato/respondido', exigirDonaDaLoja, async (req, res) =>
   res.json(await repo.marcarContatoRespondido(req.lojaId, id(req.params.contato))),
 );
+
+// Métrica de página vista: nunca atrasa nem derruba a resposta.
+const contar = (slug, espaco, tipo) =>
+  repo.registrarMetrica(slug, espaco, tipo).catch((err) => console.error('métrica do Marketplace:', err.message));
 
 // ------------------------------------------------------------------ vitrine pública
 router.get('/marketplace/api/espacos', async (req, res) => {
@@ -323,13 +407,22 @@ router.get('/marketplace/api/lojas/:slug', async (req, res) => {
   res.set('Cache-Control', 'no-store');
   const loja = await repo.lojaPublica(req.params.slug);
   if (!loja) return res.status(404).json({ erro: 'loja não encontrada' });
+  contar(req.params.slug, null, 'visualizacao');
   res.json(loja);
 });
 router.get('/marketplace/api/lojas/:slug/espacos/:espaco', async (req, res) => {
   res.set('Cache-Control', 'no-store');
   const r = await repo.espacoPublico(req.params.slug, req.params.espaco);
   if (!r) return res.status(404).json({ erro: 'espaço não encontrado' });
+  contar(req.params.slug, req.params.espaco, 'visualizacao');
   res.json(r);
+});
+// Clique no "Falar no WhatsApp" (sendBeacon da página): só soma 1 no dia.
+// Sem IP, sem cookie. O limitador por IP segura quem fica clicando.
+router.post('/marketplace/api/lojas/:slug/whatsapp', limiteTentativas, async (req, res) => {
+  const espaco = typeof req.body?.espaco === 'string' ? req.body.espaco.slice(0, 60) : null;
+  await repo.registrarMetrica(req.params.slug, espaco, 'whatsapp').catch(() => false);
+  res.status(204).end();
 });
 // Anti-spam dos formulários públicos (varredura de 30/11/2026), além do
 // limitador por IP (10 envios por 15 min por rota) e da recusa de envio

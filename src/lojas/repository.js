@@ -143,7 +143,8 @@ function fimDoContrato(inicio, meses) {
 // Onde a loja está agora. É a MESMA regra de `visivelSql` (abaixo), em JS,
 // para o Admin e a dona verem o porquê.
 //   na_vitrine · rascunho · aguardando_pagamento · suspensa · encerrada ·
-//   conta_indisponivel · sem_assinatura · aguardando_inicio · vencida · inadimplente
+//   conta_indisponivel · sem_assinatura · aguardando_inicio · vencida ·
+//   inadimplente · teste_encerrado
 // Modalidade por taxa (migration 126) não tem contrato: ativa e com a conta
 // de pé, está na vitrine.
 function situacao(loja, assinatura, conta, agora = new Date()) {
@@ -153,7 +154,19 @@ function situacao(loja, assinatura, conta, agora = new Date()) {
   if (loja.modalidade === 'taxa') return 'na_vitrine';
   if (assinatura?.status !== 'ativa') return 'sem_assinatura';
   if (diaTexto(assinatura.inicio) > hoje) return 'aguardando_inicio';
-  if (diaTexto(assinatura.fim) < hoje) return 'vencida';
+  // Teste grátis (migration 129): sem nenhum pagamento ainda, a loja fica na
+  // vitrine até o último dia do teste — e sai sozinha depois dele.
+  // Assinatura no cartão ainda sem pagamento e sem teste (a renovação depois
+  // de um contrato que acabou): só entra com o primeiro ciclo pago.
+  if (!assinatura.pago_ate && (assinatura.teste_ate || assinatura.checkout_id)) {
+    if (!assinatura.teste_ate) return 'aguardando_pagamento';
+    return diaTexto(assinatura.teste_ate) >= hoje ? 'na_vitrine' : 'teste_encerrado';
+  }
+  if (diaTexto(assinatura.fim) < hoje) {
+    // No cartão, o fim anda com cada ciclo pago: passou dele sem renovação
+    // cancelada = o ciclo seguinte não entrou.
+    return assinatura.checkout_assinatura && !assinatura.renovacao_cancelada_em ? 'inadimplente' : 'vencida';
+  }
   const pagoAte = assinatura.pago_ate ? diaTexto(assinatura.pago_ate) : somarDias(assinatura.inicio, -1);
   if (somarDias(pagoAte, assinatura.dias_tolerancia) < hoje) return 'inadimplente';
   return 'na_vitrine';
@@ -162,14 +175,17 @@ function situacao(loja, assinatura, conta, agora = new Date()) {
 // A loja aparece na vitrine: ativa (o que, no contrato, só acontece depois do
 // primeiro pagamento — o gate de `aguardando_pagamento`), conta de pé e, no
 // contrato, assinatura ativa, vigente hoje e em dia (último dia pago +
-// tolerância). Na modalidade por taxa não há contrato. `p` é o parâmetro com o
-// dia de hoje em Matão ('AAAA-MM-DD').
+// tolerância). Na modalidade por taxa não há contrato. No teste grátis
+// (migration 129, ainda sem pagamento), vale até `teste_ate`. `p` é o
+// parâmetro com o dia de hoje em Matão ('AAAA-MM-DD').
 const visivelSql = (l, p) => `(${l}.status = 'ativa'
   AND EXISTS (SELECT 1 FROM anunciantes ca WHERE ca.id = ${l}.conta_id AND NOT ca.suspenso AND ca.excluido_em IS NULL)
   AND (${l}.modalidade = 'taxa' OR EXISTS (SELECT 1 FROM assinaturas_loja sa
                WHERE sa.loja_id = ${l}.id AND sa.status = 'ativa'
                  AND sa.inicio <= ${p}::date AND sa.fim >= ${p}::date
-                 AND COALESCE(sa.pago_ate, sa.inicio - 1) + sa.dias_tolerancia >= ${p}::date)))`;
+                 AND CASE WHEN sa.pago_ate IS NULL AND (sa.teste_ate IS NOT NULL OR sa.checkout_id IS NOT NULL)
+                          THEN COALESCE(sa.teste_ate >= ${p}::date, false)
+                          ELSE COALESCE(sa.pago_ate, sa.inicio - 1) + sa.dias_tolerancia >= ${p}::date END)))`;
 
 async function registrarEvento(db, lojaId, acao, detalhe, autor) {
   await db.query(
@@ -210,6 +226,11 @@ function lerPlano(d, parcial = false) {
   if (!parcial || d.nivel_destaque !== undefined) {
     p.nivel_destaque = inteiro(d.nivel_destaque, 'nível de destaque', { min: 1, max: 3, padrao: 1 });
   }
+  // Consolidação (migration 129): dias grátis depois da aprovação, sem
+  // cartão. 0 = sem teste (aprovação → aguardando o primeiro pagamento).
+  if (!parcial || d.dias_teste !== undefined) {
+    p.dias_teste = inteiro(d.dias_teste, 'dias de teste', { min: 0, max: 30, padrao: 0 });
+  }
   if (d.ativo !== undefined) p.ativo = Boolean(d.ativo);
   return p;
 }
@@ -221,8 +242,8 @@ async function criarPlano(dados) {
   try {
     const { rows } = await pool.query(
       `INSERT INTO planos_loja (id, nome, modalidade, prazo_meses, valor_mensal, taxa_percentual, dias_tolerancia, ativo,
-                               limite_espacos, nivel_destaque)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8, true), $9, $10) RETURNING *`,
+                               limite_espacos, nivel_destaque, dias_teste)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8, true), $9, $10, $11) RETURNING *`,
       [
         id,
         p.nome,
@@ -234,6 +255,7 @@ async function criarPlano(dados) {
         p.ativo ?? null,
         p.limite_espacos,
         p.nivel_destaque,
+        p.dias_teste,
       ],
     );
     return rows[0];
@@ -269,12 +291,14 @@ async function listarPlanos() {
   return rows;
 }
 
-// Os planos que a vitrine mostra (candidatura e painel): só os ativos, sem
-// nada interno (taxa, tolerância, datas).
+// Os planos que a vitrine mostra (Home, candidatura e painel): só os mensais
+// ativos — o modelo comercial único da consolidação (03/12/2026): assinatura
+// mensal no cartão. "Por taxa" e "Anual+" não entram em contratação nova.
+// Sem nada interno (taxa, tolerância, datas).
 async function listarPlanosPublicos() {
   const { rows } = await pool.query(
-    `SELECT id, nome, modalidade, prazo_meses, valor_mensal, limite_espacos, nivel_destaque
-       FROM planos_loja WHERE ativo ORDER BY modalidade, nivel_destaque, valor_mensal, id`,
+    `SELECT id, nome, modalidade, prazo_meses, valor_mensal, limite_espacos, nivel_destaque, dias_teste
+       FROM planos_loja WHERE ativo AND modalidade = 'mensal' ORDER BY nivel_destaque, valor_mensal, id`,
   );
   return rows.map((p) => ({ ...p, valor_mensal: Number(p.valor_mensal) }));
 }
@@ -715,6 +739,56 @@ async function ficha(lojaId, agora = new Date()) {
     espacos: espacos.rows.map((e) => ({ ...e, formatos: formatos.get(e.id) || [] })),
     contatos: contatos.rows[0],
     plano: await planoDaLoja(loja.id),
+    cobranca: resumoDaCobranca(loja, assinatura, agora),
+  };
+}
+
+// O que a aba 05 mostra e deixa fazer (consolidação, 03/12/2026): teste
+// grátis e dias que faltam, próxima cobrança no cartão, recusa, cancelamento
+// — e quais botões valem agora. A regra de cada botão é conferida de novo na
+// rota; isto só desenha a tela.
+function resumoDaCobranca(loja, a, agora = new Date()) {
+  const hoje = hojeComercial(agora);
+  const noCartaoDisponivel = require('./checkout').configurado();
+  if (!a) {
+    return {
+      tem_assinatura: false,
+      pode_assinar_de_novo: loja.status === 'ativa' && loja.modalidade !== 'taxa',
+      cartao_disponivel: noCartaoDisponivel,
+    };
+  }
+  const pago = Boolean(a.pago_ate || a.checkout_assinatura);
+  const testeAte = a.teste_ate ? diaTexto(a.teste_ate) : null;
+  const emTeste = Boolean(testeAte && !pago && testeAte >= hoje);
+  const restantes = emTeste
+    ? Math.round((Date.parse(`${testeAte}T00:00:00Z`) - Date.parse(`${hoje}T00:00:00Z`)) / 86400000) + 1
+    : 0;
+  const vivoNoCartao = Boolean(a.checkout_assinatura && !a.renovacao_cancelada_em);
+  const fimPassou = diaTexto(a.fim) < hoje;
+  return {
+    tem_assinatura: true,
+    plano_id: a.plano_loja_id,
+    valor_mensal: Number(a.valor_mensal),
+    teste_ate: testeAte,
+    em_teste: emTeste,
+    teste_dias_restantes: restantes,
+    teste_encerrado: Boolean(testeAte && !pago && testeAte < hoje),
+    pago_ate: a.pago_ate ? diaTexto(a.pago_ate) : null,
+    no_cartao: Boolean(a.checkout_assinatura),
+    proxima_cobranca: vivoNoCartao && a.pago_ate ? somarDias(diaTexto(a.pago_ate), 1) : null,
+    renovacao_cancelada: Boolean(a.renovacao_cancelada_em),
+    cobranca_falhou: Boolean(a.cobranca_falhou_em),
+    fim: diaTexto(a.fim),
+    cartao_disponivel: noCartaoDisponivel,
+    pode_trocar_plano: !pago && ['ativa', 'aguardando_pagamento'].includes(loja.status),
+    pode_assinar:
+      !pago &&
+      !a.renovacao_cancelada_em &&
+      ['ativa', 'aguardando_pagamento'].includes(loja.status) &&
+      (Boolean(a.checkout_id) || (a.modalidade === 'mensal' && a.prazo_meses === 1)),
+    pode_atualizar_cartao: vivoNoCartao,
+    pode_cancelar: vivoNoCartao,
+    pode_assinar_de_novo: loja.status === 'ativa' && pago && fimPassou && !vivoNoCartao,
   };
 }
 
@@ -864,9 +938,25 @@ async function listarLojas(agora = new Date()) {
 }
 
 // ------------------------------------------------------------------ assinatura
+// Id do link do San Checkout: imprevisível, com prefixo próprio (nunca colide
+// com o id de uma assinatura da Mostraí Core — src/lojas/checkout.js).
+const novoCheckoutId = () => `loja-${require('node:crypto').randomUUID()}`;
+
 // Nova assinatura: uma ativa por loja. A que já existe só sai do lugar se já
 // venceu (renovação) — antes disso, o Admin cancela primeiro, com motivo.
-async function criarAssinatura(lojaId, { plano_loja_id: planoId, inicio }, autor, agora = new Date(), db = null) {
+//
+// Plano com teste grátis (migration 129) e a loja nunca testou: o contrato
+// nasce no teste — `teste_ate` = início + dias − 1, e o `fim` acompanha (o
+// fim anda com cada ciclo pago no cartão, src/lojas/checkout.js), já com o
+// id do Checkout: sem pagamento, só fica na vitrine enquanto dura o teste.
+async function criarAssinatura(
+  lojaId,
+  { plano_loja_id: planoId, inicio },
+  autor,
+  agora = new Date(),
+  db = null,
+  { semTeste = false, cartao = false } = {},
+) {
   const ini = dia(inicio ?? hojeComercial(agora), 'início');
   return emTransacao(async (db) => {
     const { rows: loja } = await db.query('SELECT id, status FROM lojas WHERE id = $1 FOR UPDATE', [lojaId]);
@@ -883,10 +973,22 @@ async function criarAssinatura(lojaId, { plano_loja_id: planoId, inicio }, autor
       await db.query("UPDATE assinaturas_loja SET status = 'encerrada' WHERE id = $1", [atual.id]);
     }
     const p = plano[0];
+    const { rows: testou } = await db.query(
+      'SELECT 1 FROM assinaturas_loja WHERE loja_id = $1 AND teste_ate IS NOT NULL LIMIT 1',
+      [lojaId],
+    );
+    const comTeste = p.dias_teste > 0 && !semTeste && !testou[0];
+    const testeAte = comTeste ? somarDias(ini, p.dias_teste - 1) : null;
+    // No cartão: o contrato do teste grátis, e o que a dona assina de novo pelo
+    // painel. O contrato que o Admin cria à mão segue o caminho antigo (sem
+    // id do Checkout, pagamento registrado por ele, tolerância desde o início)
+    // — o id ainda pode nascer depois, se a dona assinar no cartão (checkout.js).
+    const noCartao = p.modalidade === 'mensal' && p.prazo_meses === 1 && (comTeste || cartao);
     const { rows } = await db.query(
       `INSERT INTO assinaturas_loja (loja_id, plano_loja_id, modalidade, prazo_meses, valor_mensal, taxa_percentual,
-                                     dias_tolerancia, inicio, fim, criado_por, limite_espacos, nivel_destaque)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
+                                     dias_tolerancia, inicio, fim, criado_por, limite_espacos, nivel_destaque,
+                                     teste_ate, checkout_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING *`,
       [
         lojaId,
         p.id,
@@ -896,17 +998,26 @@ async function criarAssinatura(lojaId, { plano_loja_id: planoId, inicio }, autor
         p.taxa_percentual,
         p.dias_tolerancia,
         ini,
-        fimDoContrato(ini, p.prazo_meses),
+        testeAte ?? fimDoContrato(ini, p.prazo_meses),
         String(autor?.operador || 'admin').slice(0, 200),
         p.limite_espacos,
         p.nivel_destaque,
+        testeAte,
+        noCartao ? novoCheckoutId() : null,
       ],
     );
     await registrarEvento(
       db,
       lojaId,
       'assinatura_criada',
-      { assinatura_id: rows[0].id, plano: p.id, inicio: ini, fim: rows[0].fim, substituiu: atual?.id ?? null },
+      {
+        assinatura_id: rows[0].id,
+        plano: p.id,
+        inicio: ini,
+        fim: rows[0].fim,
+        teste_ate: testeAte,
+        substituiu: atual?.id ?? null,
+      },
       autor,
     );
     return rows[0];
@@ -973,6 +1084,92 @@ async function cancelarAssinatura(assinaturaId, motivo, autor) {
   });
 }
 
+// ------------------------------------------------------------------ plano pela dona
+// Consolidação (03/12/2026). A dona escolhe o plano no painel (aba 05):
+//   · antes de qualquer pagamento (no teste grátis, ou com o teste já
+//     encerrado): troca livre, na mesma assinatura — o valor que o Checkout
+//     vai cobrar é o do plano escolhido (GET /plano lê da assinatura);
+//   · depois do primeiro pagamento no cartão: o San Checkout não troca o
+//     valor de assinatura de cartão já paga (API.md 5.6) — o caminho é
+//     cancelar a renovação e, terminado o mês pago, assinar o plano novo.
+async function planoPublico(db, planoId) {
+  const { rows } = await db.query("SELECT * FROM planos_loja WHERE id = $1 AND ativo AND modalidade = 'mensal'", [
+    String(planoId ?? ''),
+  ]);
+  if (!rows[0]) throw new ErroLoja('escolha um dos planos: Start, Essencial ou Pro');
+  return rows[0];
+}
+
+async function trocarPlanoDaDona(lojaId, planoId, autor) {
+  return emTransacao(async (db) => {
+    const { rows: loja } = await db.query('SELECT id, status FROM lojas WHERE id = $1 FOR UPDATE', [lojaId]);
+    if (!loja[0]) throw new ErroLoja('loja não encontrada', 404);
+    if (!['ativa', 'aguardando_pagamento'].includes(loja[0].status)) {
+      throw new ErroLoja('o plano muda com a loja ativa — fale com a Mostraí', 409);
+    }
+    const p = await planoPublico(db, planoId);
+    const { rows } = await db.query(
+      "SELECT * FROM assinaturas_loja WHERE loja_id = $1 AND status = 'ativa' FOR UPDATE",
+      [lojaId],
+    );
+    const a = rows[0];
+    if (!a) throw new ErroLoja('a loja não tem assinatura — escolha o plano em "Assinar"', 409);
+    if (a.pago_ate || a.checkout_assinatura) {
+      throw new ErroLoja(
+        'com a assinatura já paga no cartão, o plano não muda no meio do mês: cancele a renovação e, quando o mês pago acabar, assine o plano novo — ou fale com a Mostraí',
+        409,
+      );
+    }
+    if (a.plano_loja_id === p.id) return a;
+    const { rows: ativos } = await db.query(
+      "SELECT count(*)::int AS n FROM lojas_espacos WHERE loja_id = $1 AND status <> 'arquivado'",
+      [lojaId],
+    );
+    if (p.limite_espacos !== null && ativos[0].n > p.limite_espacos) {
+      throw new ErroLoja(
+        `o plano ${p.nome} permite até ${p.limite_espacos} pontos ativos e a loja tem ${ativos[0].n} — arquive alguns antes`,
+        409,
+      );
+    }
+    const { rows: nova } = await db.query(
+      `UPDATE assinaturas_loja SET plano_loja_id = $2, valor_mensal = $3, taxa_percentual = $4, dias_tolerancia = $5,
+              limite_espacos = $6, nivel_destaque = $7
+        WHERE id = $1 RETURNING *`,
+      [a.id, p.id, p.valor_mensal, p.taxa_percentual, p.dias_tolerancia, p.limite_espacos, p.nivel_destaque],
+    );
+    await registrarEvento(db, lojaId, 'plano_trocado', { assinatura_id: a.id, de: a.plano_loja_id, para: p.id }, autor);
+    return nova[0];
+  });
+}
+
+// Assinar de novo (aba 05), depois que o contrato acabou: o mês pago terminou
+// com a renovação cancelada, ou o contrato antigo (anual, por prazo) venceu.
+// Sem teste grátis — ele é um só por loja. Assinatura ainda sem pagamento =
+// é só trocar o plano dela. Cartão recusado com a assinatura ainda viva no
+// Checkout: o caminho é atualizar o cartão, não abrir outra (cobraria em dobro).
+async function assinarDeNovo(lojaId, planoId, autor, agora = new Date()) {
+  const a = await assinaturaAtiva(lojaId);
+  if (a && !a.pago_ate && !a.checkout_assinatura) return trocarPlanoDaDona(lojaId, planoId, autor);
+  if (a && diaTexto(a.fim) >= hojeComercial(agora)) {
+    throw new ErroLoja('a assinatura atual ainda está em curso', 409);
+  }
+  if (a?.checkout_assinatura && !a.renovacao_cancelada_em) {
+    throw new ErroLoja('a assinatura no cartão ainda está ativa no Checkout — atualize o cartão pelo painel', 409);
+  }
+  const p = await planoPublico(pool, planoId);
+  return emTransacao(async (db) => {
+    const { rows: loja } = await db.query('SELECT id, status, modalidade FROM lojas WHERE id = $1 FOR UPDATE', [
+      lojaId,
+    ]);
+    if (loja[0]?.status !== 'ativa') throw new ErroLoja('a loja precisa estar ativa para assinar', 409);
+    if (loja[0].modalidade === 'taxa') throw new ErroLoja('loja por taxa não assina plano — fale com a Mostraí', 409);
+    if (loja[0].modalidade !== 'mensal') {
+      await db.query("UPDATE lojas SET modalidade = 'mensal', atualizado_em = now() WHERE id = $1", [lojaId]);
+    }
+    return criarAssinatura(lojaId, { plano_loja_id: p.id }, autor, agora, db, { semTeste: true, cartao: true });
+  });
+}
+
 // ------------------------------------------------------------------ espaços
 function lerEspaco(d, parcial = false) {
   const e = {};
@@ -1006,6 +1203,13 @@ function lerEspaco(d, parcial = false) {
     return x;
   });
   campo('beneficios', lerBeneficios);
+  // Consolidação (migration 129): quanto tempo o anúncio fica na tela (ex.:
+  // "15 s por inserção", "30 s, 1 semana"), em que horário a tela exibe (ex.:
+  // "06:00–22:00, todos os dias") e o WhatsApp de quem atende o ponto — vazio
+  // = o da loja. Texto livre curto: cada ponto vende do seu jeito.
+  campo('duracao_anuncio', (v) => texto(v, 'duração do anúncio', { max: 80 }));
+  campo('horario_exibicao', (v) => texto(v, 'horários de exibição', { max: 120 }));
+  campo('whatsapp', telefone);
   if (d.latitude !== undefined || d.longitude !== undefined) {
     if (((e.latitude ?? null) === null) !== ((e.longitude ?? null) === null)) {
       throw new ErroLoja('informe latitude e longitude juntas');
@@ -1056,6 +1260,9 @@ const CAMPOS_CRITICOS = [
   'longitude',
   'preco',
   'periodo_preco',
+  // Contato que o anunciante vai usar: trocar o número passa pela revisão
+  // (a mesma regra do WhatsApp da loja — CAMPOS_PERFIL_CURADOS).
+  'whatsapp',
 ];
 const NUMERICOS = new Set(['latitude', 'longitude', 'preco']);
 
@@ -1331,10 +1538,13 @@ const IMAGEM_WEB = {
   banner: { ladoMaximo: 1600, saida: 'jpeg' },
   galeria: { ladoMaximo: 1600, saida: 'jpeg' },
   espaco: { ladoMaximo: 1600, saida: 'jpeg' },
+  // Consolidação (migration 129): até 4 fotos do ponto além da principal.
+  'espaco-foto': { ladoMaximo: 1600, saida: 'jpeg' },
 };
 const LIMITE_GALERIA = 8;
+const LIMITE_FOTOS_ESPACO = 4;
 // Só o que a Mostraí grava para uma loja é apagado — nunca um caminho qualquer.
-const CAMINHO_DA_IMAGEM = /^lojas\/loja-(\d+)-(?:logo|banner|galeria|espaco-\d+)(?:-\d+)?\.(?:jpg|png|webp)$/;
+const CAMINHO_DA_IMAGEM = /^lojas\/loja-(\d+)-(?:logo|banner|galeria|espaco-\d+(?:-foto)?)(?:-\d+)?\.(?:jpg|png|webp)$/;
 const COLUNA_DA_IMAGEM = { logo: 'logo_url', banner: 'banner_url' };
 
 function caminhoDaImagem(url) {
@@ -1356,19 +1566,22 @@ async function gravarImagem(alvo, ids, buffer, { daDona = false } = {}) {
   if (!tipo) throw new ErroLoja('envie uma imagem (JPG, PNG ou WebP)');
   // Confere o dono ANTES de subir: espaço de outra loja não deixa arquivo
   // órfão no Storage.
-  const daLoja = alvo !== 'espaco';
+  const daLoja = alvo !== 'espaco' && alvo !== 'espaco-foto';
   const { rows: existe } = daLoja
     ? await pool.query(
         'SELECT id, status, logo_url, banner_url, galeria_urls, alteracao_pendente FROM lojas WHERE id = $1',
         [ids.lojaId],
       )
-    : await pool.query('SELECT id, foto_url FROM lojas_espacos WHERE id = $1 AND loja_id = $2', [
+    : await pool.query('SELECT id, foto_url, fotos_urls FROM lojas_espacos WHERE id = $1 AND loja_id = $2', [
         ids.espacoId,
         ids.lojaId,
       ]);
   if (!existe[0]) throw new ErroLoja(daLoja ? 'loja não encontrada' : 'espaço não encontrado', 404);
   if (alvo === 'galeria' && (existe[0].galeria_urls || []).length >= LIMITE_GALERIA) {
     throw new ErroLoja(`a galeria tem até ${LIMITE_GALERIA} fotos — remova uma antes`, 409);
+  }
+  if (alvo === 'espaco-foto' && (existe[0].fotos_urls || []).length >= LIMITE_FOTOS_ESPACO) {
+    throw new ErroLoja(`o ponto tem até ${LIMITE_FOTOS_ESPACO} fotos extras — remova uma antes`, 409);
   }
   const ffmpeg = require('../lib/ffmpeg');
   const config = IMAGEM_WEB[alvo];
@@ -1387,9 +1600,11 @@ async function gravarImagem(alvo, ids, buffer, { daDona = false } = {}) {
   const caminho =
     alvo === 'espaco'
       ? `lojas/loja-${ids.lojaId}-espaco-${ids.espacoId}.${ext}`
-      : alvo === 'galeria' || emRevisao
-        ? `lojas/loja-${ids.lojaId}-${alvo}-${Date.now()}.${ext}`
-        : `lojas/loja-${ids.lojaId}-${alvo}.${ext}`;
+      : alvo === 'espaco-foto'
+        ? `lojas/loja-${ids.lojaId}-espaco-${ids.espacoId}-foto-${Date.now()}.${ext}`
+        : alvo === 'galeria' || emRevisao
+          ? `lojas/loja-${ids.lojaId}-${alvo}-${Date.now()}.${ext}`
+          : `lojas/loja-${ids.lojaId}-${alvo}.${ext}`;
   let url;
   try {
     url = await ffmpeg.subirParaStorage(pronta.buffer, caminho, pronta.contentType);
@@ -1411,6 +1626,22 @@ async function gravarImagem(alvo, ids, buffer, { daDona = false } = {}) {
       throw new ErroLoja(`a galeria tem até ${LIMITE_GALERIA} fotos — remova uma antes`, 409);
     }
     return { url: final, galeria_urls: g[0].galeria_urls };
+  }
+
+  if (alvo === 'espaco-foto') {
+    const { rows: f } = await pool.query(
+      `UPDATE lojas_espacos SET fotos_urls = fotos_urls || to_jsonb($3::text), atualizado_em = now()
+        WHERE id = $1 AND loja_id = $2 AND jsonb_array_length(fotos_urls) < $4 RETURNING fotos_urls`,
+      [ids.espacoId, ids.lojaId, final, LIMITE_FOTOS_ESPACO],
+    );
+    if (!f[0]) {
+      await removerImagemDaLoja(ids.lojaId, final);
+      throw new ErroLoja(`o ponto tem até ${LIMITE_FOTOS_ESPACO} fotos extras — remova uma antes`, 409);
+    }
+    // Foto nova = o que a vitrine mostra mudou: nova aprovação, como a principal.
+    const revisao = await invalidarAprovacao(pool, ids.lojaId, ids.espacoId, 'foto', ids.autor);
+    if (revisao) await avisos.avisarEspacoNaFila(ids.espacoId);
+    return { url: final, fotos_urls: f[0].fotos_urls, revisao_exigida: revisao };
   }
 
   const anterior = daLoja ? existe[0][coluna] : existe[0].foto_url;
@@ -1462,6 +1693,23 @@ async function removerDaGaleria(lojaId, url, autor) {
   await registrarEvento(pool, lojaId, 'galeria_foto_removida', {}, autor);
   await removerImagemDaLoja(lojaId, alvo);
   return { galeria_urls: rows[0].galeria_urls };
+}
+
+// Tira uma foto extra do ponto: sai da lista e do bucket (sem nova aprovação —
+// tirar não põe nada novo na vitrine).
+async function removerFotoDoEspaco(lojaId, espacoId, url, autor) {
+  const alvo = String(url || '');
+  const { rows } = await pool.query(
+    `UPDATE lojas_espacos SET fotos_urls = COALESCE((SELECT jsonb_agg(x) FROM jsonb_array_elements(fotos_urls) x
+                                                    WHERE x #>> '{}' <> $3), '[]'::jsonb),
+            atualizado_em = now()
+      WHERE id = $1 AND loja_id = $2 AND fotos_urls @> jsonb_build_array($3::text) RETURNING fotos_urls`,
+    [espacoId, lojaId, alvo],
+  );
+  if (!rows[0]) throw new ErroLoja('foto não encontrada no ponto', 404);
+  await registrarEvento(pool, lojaId, 'espaco_foto_removida', { espaco_id: espacoId }, autor);
+  await removerImagemDaLoja(lojaId, alvo);
+  return { fotos_urls: rows[0].fotos_urls };
 }
 
 // ------------------------------------------------------------------ formatos
@@ -1629,10 +1877,13 @@ const lojaParaPublico = (l) => ({
 });
 const ESPACO_PUBLICO = `e.slug, e.nome, e.tipo, e.descricao, e.endereco, e.bairro, e.cidade, e.uf, e.latitude, e.longitude,
   e.medidas, e.fluxo_estimado_mensal, e.preco, e.periodo_preco, e.foto_url, e.disponibilidade, e.beneficios,
-  e.nota_media, e.avaliacoes_total`;
-// O card da vitrine é enxuto (foto, logo da loja, nome, estrelas, selo): o
-// resto mora na página do espaço. Cidade, UF e tipo vêm para os filtros.
-const ESPACO_CARTAO = `e.slug, e.nome, e.tipo, e.cidade, e.uf, e.foto_url, e.disponibilidade, e.nota_media, e.avaliacoes_total`;
+  e.nota_media, e.avaliacoes_total, e.duracao_anuncio, e.horario_exibicao, e.whatsapp, e.fotos_urls`;
+// O card da vitrine (consolidação, 03/12/2026): foto, nome, localização
+// (bairro, cidade, UF), o resumo de duração e horários, o preço médio (ou
+// "Sob consulta"), disponibilidade, estrelas e a identidade da loja. O resto
+// mora na página do ponto. Cidade, UF e tipo também servem aos filtros.
+const ESPACO_CARTAO = `e.slug, e.nome, e.tipo, e.bairro, e.cidade, e.uf, e.foto_url, e.disponibilidade, e.nota_media,
+  e.avaliacoes_total, e.duracao_anuncio, e.horario_exibicao, e.preco, e.periodo_preco`;
 // Pedido repetido (mesmo e-mail e mensagem para a mesma loja) dentro desta
 // janela é tratado como envio duplicado — o anti-spam que não guarda IP.
 const JANELA_DUPLICADO_MIN = 10;
@@ -1705,7 +1956,12 @@ async function vitrine(
   // Plano da loja antes do critério escolhido (Pro → Essencial → Start → sem plano).
   return rows.map((r) => {
     const destaque = Number(r.loja_destaque || 0);
-    return { ...comNota(r), loja_destaque: destaque, loja_selo: SELO_DO_DESTAQUE[destaque] ?? null };
+    return {
+      ...comNota(r),
+      preco: r.preco === null ? null : Number(r.preco),
+      loja_destaque: destaque,
+      loja_selo: SELO_DO_DESTAQUE[destaque] ?? null,
+    };
   });
 }
 
@@ -1757,8 +2013,27 @@ async function lojaPublica(slugLoja, agora = new Date()) {
   const { id: _id, ...publica } = loja;
   return {
     ...lojaParaPublico(publica),
-    espacos: espacos.map((e) => comNota({ ...e, loja_slug: loja.slug, loja_logo: loja.logo_url })),
+    avaliacao: await avaliacaoDaLoja(loja.id),
+    espacos: espacos.map((e) => cartaoDoEspaco({ ...e, loja_slug: loja.slug, loja_logo: loja.logo_url })),
   };
+}
+
+// O card do ponto: nota (5,0 "Novo" sem avaliação) e preço como número.
+const cartaoDoEspaco = (e) =>
+  comNota({ ...e, preco: e.preco === null || e.preco === undefined ? null : Number(e.preco) });
+
+// Avaliação da LOJA (o card da loja na página do ponto): a média das
+// avaliações APROVADAS de todos os pontos publicados dela. Sem nenhuma, a
+// mesma regra do ponto: 5,0 e "Nova".
+async function avaliacaoDaLoja(lojaId, db = pool) {
+  const { rows } = await db.query(
+    `SELECT round(avg(a.nota)::numeric, 1) AS media, count(*)::int AS total
+       FROM lojas_espacos_avaliacoes a JOIN lojas_espacos e ON e.id = a.espaco_id
+      WHERE e.loja_id = $1 AND a.status = 'aprovada' AND e.status = 'publicado' AND e.bloqueado_admin_em IS NULL`,
+    [lojaId],
+  );
+  const total = rows[0]?.total || 0;
+  return { nota: total ? Number(rows[0].media) : NOTA_INICIAL, total, nova: !total };
 }
 
 // Pré-visualização da dona (aba 05): a página como fica, mesmo fora da
@@ -1785,7 +2060,7 @@ async function previaDaDona(lojaId) {
     previa: true,
     status_loja: status,
     em_revisao: Object.keys(pedido),
-    espacos: espacos.map((e) => comNota({ ...e, loja_slug: comPedido.slug, loja_logo: comPedido.logo_url })),
+    espacos: espacos.map((e) => cartaoDoEspaco({ ...e, loja_slug: comPedido.slug, loja_logo: comPedido.logo_url })),
   };
 }
 
@@ -1812,8 +2087,13 @@ async function espacoPublico(slugLoja, slugEspaco, agora = new Date()) {
   ]);
   const { id: _id, ...publica } = loja;
   return {
-    loja: lojaParaPublico(publica),
-    espaco: { ...publicoDoEspaco(espaco), formatos: formatos.get(espacoId) || [] },
+    loja: { ...lojaParaPublico(publica), avaliacao: await avaliacaoDaLoja(loja.id) },
+    espaco: {
+      ...publicoDoEspaco(espaco),
+      // O WhatsApp do botão "Falar no WhatsApp": o do ponto, ou o da loja.
+      whatsapp_contato: espaco.whatsapp || loja.whatsapp || null,
+      formatos: formatos.get(espacoId) || [],
+    },
     avaliacoes: avaliacoes.rows,
   };
 }
@@ -1985,16 +2265,30 @@ async function slugLivre(db, base) {
   throw new ErroLoja('não foi possível sugerir um endereço — fale com a Mostraí', 409);
 }
 
+// Modelo comercial único (consolidação, 03/12/2026): a candidatura escolhe
+// um dos planos mensais públicos (Start, Essencial, Pro) — `plano_loja_id` —
+// e a modalidade é a mensal. `modalidade` sem plano é o caminho antigo, que o
+// repositório ainda aceita (lojas e testes anteriores); a rota pública só
+// aceita o plano (src/lojas/routes.js).
 async function candidatarLoja(contaId, dados) {
   const l = lerLoja(dados);
-  const modalidade = dados.modalidade;
+  let modalidade = dados.modalidade;
+  let planoSolicitado = null;
+  if (dados.plano_loja_id !== undefined && dados.plano_loja_id !== null && dados.plano_loja_id !== '') {
+    const { rows } = await pool.query("SELECT id FROM planos_loja WHERE id = $1 AND ativo AND modalidade = 'mensal'", [
+      String(dados.plano_loja_id),
+    ]);
+    if (!rows[0]) throw new ErroLoja('escolha um dos planos: Start, Essencial ou Pro');
+    planoSolicitado = rows[0].id;
+    modalidade = 'mensal';
+  }
   if (!MODALIDADES_LOJA.includes(modalidade)) {
     throw new ErroLoja('escolha a modalidade: por taxa, contrato mensal ou contrato anual');
   }
   if (!l.documento) throw new ErroLoja('CNPJ ou CPF é obrigatório');
   // Empresa (CNPJ) informa a razão social; pessoa física (CPF) não precisa.
   if (l.documento.length === 14 && !l.razao_social) throw new ErroLoja('razão social é obrigatória para CNPJ');
-  if (!l.telefone) throw new ErroLoja('WhatsApp ou telefone é obrigatório');
+  if (!l.telefone && !l.whatsapp) throw new ErroLoja('WhatsApp ou telefone é obrigatório');
   if (!l.cidade) throw new ErroLoja('cidade é obrigatória');
   if (!l.uf) throw new ErroLoja('UF é obrigatória');
   const loja = await emTransacao(async (db) => {
@@ -2008,13 +2302,20 @@ async function candidatarLoja(contaId, dados) {
     if (ja[0]) throw new ErroLoja('esta conta já tem uma loja ou uma candidatura', 409);
     const s = await slugLivre(db, slugSugerido(l.nome));
     const { rows } = await db.query(
-      `INSERT INTO lojas (conta_id, slug, ${COLUNAS_LOJA.join(', ')}, candidatura_em, modalidade_solicitada)
-       VALUES ($1, $2, ${COLUNAS_LOJA.map((_, i) => `$${i + 3}`).join(', ')}, now(), $${COLUNAS_LOJA.length + 3})
+      `INSERT INTO lojas (conta_id, slug, ${COLUNAS_LOJA.join(', ')}, candidatura_em, modalidade_solicitada, plano_solicitado)
+       VALUES ($1, $2, ${COLUNAS_LOJA.map((_, i) => `$${i + 3}`).join(', ')}, now(), $${COLUNAS_LOJA.length + 3},
+               $${COLUNAS_LOJA.length + 4})
        RETURNING *`,
-      [contaId, s, ...COLUNAS_LOJA.map((c) => l[c]), modalidade],
+      [contaId, s, ...COLUNAS_LOJA.map((c) => l[c]), modalidade, planoSolicitado],
     );
     // Sem dado cadastral no histórico (ele é imutável e a recusa anonimiza).
-    await registrarEvento(db, rows[0].id, 'candidatura_recebida', { modalidade }, { operador: `conta:${contaId}` });
+    await registrarEvento(
+      db,
+      rows[0].id,
+      'candidatura_recebida',
+      { modalidade, plano: planoSolicitado },
+      { operador: `conta:${contaId}` },
+    );
     return rows[0];
   });
   await avisos.avisarCandidatura(loja.id);
@@ -2046,8 +2347,10 @@ async function sugestaoDaConta(contaId) {
 async function candidaturaDaConta(contaId) {
   const { rows } = await pool.query(
     `SELECT l.id, l.slug, l.nome, l.status, l.motivo_status, l.candidatura_em, l.recusada_em,
-            l.modalidade_solicitada, l.modalidade, ('loja' = ANY(a.papeis)) AS aprovada
-       FROM lojas l JOIN anunciantes a ON a.id = l.conta_id WHERE l.conta_id = $1`,
+            l.modalidade_solicitada, l.modalidade, l.plano_solicitado, p.nome AS plano_solicitado_nome,
+            ('loja' = ANY(a.papeis)) AS aprovada
+       FROM lojas l JOIN anunciantes a ON a.id = l.conta_id
+       LEFT JOIN planos_loja p ON p.id = l.plano_solicitado WHERE l.conta_id = $1`,
     [contaId],
   );
   return rows[0] || null;
@@ -2099,30 +2402,30 @@ async function aprovarLoja(lojaId, dados, autor, agora = new Date()) {
     let assinatura = null;
     let status;
     let percentual = null;
+    let planoId = null;
     if (modalidade === 'taxa') {
       percentual = lerPercentual(dados.taxa_percentual);
       if (percentual === null) throw new ErroLoja('informe o percentual da Mostraí (modalidade por taxa)');
       await db.query("UPDATE lojas SET modalidade = 'taxa', taxa_percentual = $2 WHERE id = $1", [lojaId, percentual]);
       status = 'ativa';
     } else {
-      if (!dados.plano_loja_id) throw new ErroLoja('escolha o plano de loja');
-      const { rows: plano } = await db.query('SELECT modalidade FROM planos_loja WHERE id = $1', [dados.plano_loja_id]);
+      // O plano que a dona escolheu na candidatura vale, a menos que o Admin troque.
+      planoId = dados.plano_loja_id || loja.plano_solicitado;
+      if (!planoId) throw new ErroLoja('escolha o plano de loja');
+      const { rows: plano } = await db.query('SELECT modalidade, dias_teste FROM planos_loja WHERE id = $1', [planoId]);
       if (!plano[0]) throw new ErroLoja('plano de loja não encontrado', 404);
       if (plano[0].modalidade !== modalidade) {
         throw new ErroLoja(`o plano escolhido é ${plano[0].modalidade} e a modalidade aprovada é ${modalidade}`, 409);
       }
       await db.query('UPDATE lojas SET modalidade = $2, taxa_percentual = NULL WHERE id = $1', [lojaId, modalidade]);
-      status = 'aguardando_pagamento';
+      // Plano com teste grátis (migration 129): a loja entra na vitrine já na
+      // aprovação, e o teste corre a partir dela. Sem teste: o gate antigo,
+      // aguardando o primeiro pagamento.
+      status = plano[0].dias_teste > 0 ? 'ativa' : 'aguardando_pagamento';
     }
     await trocarStatus(db, lojaId, 'rascunho', status, null, autor);
     if (modalidade !== 'taxa') {
-      assinatura = await criarAssinatura(
-        lojaId,
-        { plano_loja_id: dados.plano_loja_id, inicio: dados.inicio },
-        autor,
-        agora,
-        db,
-      );
+      assinatura = await criarAssinatura(lojaId, { plano_loja_id: planoId, inicio: dados.inicio }, autor, agora, db);
     }
     await require('../conta/modos').adicionarPapel(loja.conta_id, 'loja', db);
     await registrarEvento(
@@ -2222,6 +2525,72 @@ async function marcarContatoRespondido(lojaId, contatoId) {
 // LGPD (docs/inventario-de-dados.md): o contato recebido pela vitrine é dado
 // de quem escreveu e fica 12 meses — depois sai, lido ou não. Expurgo de
 // hora em hora, no mesmo arranjo das filas da Mostraí (webhook-inbox, outbox).
+// ------------------------------------------------------------------ métricas (plano Pro)
+// Consolidação (migration 129): visualizações da página da loja e de cada
+// ponto, e cliques no "Falar no WhatsApp", somados por dia. Só contadores —
+// sem IP, sem cookie, sem identificar quem viu. Conta para toda loja na
+// vitrine; o painel mostra só para o Pro. Guardadas por 13 meses.
+const TIPOS_METRICA = { visualizacao: 'visualizacoes', whatsapp: 'cliques_whatsapp' };
+const RETENCAO_METRICAS_DIAS = 400;
+
+async function registrarMetrica(slugLoja, slugEspaco, tipo, agora = new Date()) {
+  const coluna = TIPOS_METRICA[tipo];
+  if (!coluna) throw new ErroLoja('métrica inválida');
+  const loja = await lojaVisivel(slugLoja, agora);
+  if (!loja) return false;
+  let espacoId = null;
+  if (slugEspaco) {
+    const { rows } = await pool.query(
+      "SELECT id FROM lojas_espacos WHERE loja_id = $1 AND slug = $2 AND status = 'publicado' AND bloqueado_admin_em IS NULL",
+      [loja.id, String(slugEspaco).toLowerCase()],
+    );
+    if (!rows[0]) return false;
+    espacoId = rows[0].id;
+  }
+  await pool.query(
+    `INSERT INTO lojas_metricas_dia (loja_id, espaco_id, dia, ${coluna}) VALUES ($1, $2, $3, 1)
+     ON CONFLICT (loja_id, dia, (COALESCE(espaco_id, 0))) DO UPDATE SET ${coluna} = lojas_metricas_dia.${coluna} + 1`,
+    [loja.id, espacoId, hojeComercial(agora)],
+  );
+  return true;
+}
+
+// O painel do Pro: os últimos N dias (loja e pontos somados, e por ponto).
+async function metricasDaLoja(lojaId, dias = 30, agora = new Date()) {
+  const desde = somarDias(hojeComercial(agora), -(dias - 1));
+  const [porDia, porPonto] = await Promise.all([
+    pool.query(
+      `SELECT dia::text AS dia, sum(visualizacoes)::int AS visualizacoes, sum(cliques_whatsapp)::int AS cliques_whatsapp
+         FROM lojas_metricas_dia WHERE loja_id = $1 AND dia >= $2::date GROUP BY dia ORDER BY dia`,
+      [lojaId, desde],
+    ),
+    pool.query(
+      `SELECT e.slug, e.nome, COALESCE(sum(m.visualizacoes), 0)::int AS visualizacoes,
+              COALESCE(sum(m.cliques_whatsapp), 0)::int AS cliques_whatsapp
+         FROM lojas_espacos e
+         LEFT JOIN lojas_metricas_dia m ON m.espaco_id = e.id AND m.dia >= $2::date
+        WHERE e.loja_id = $1 AND e.status <> 'arquivado'
+        GROUP BY e.id ORDER BY visualizacoes DESC, e.ordem, e.id`,
+      [lojaId, desde],
+    ),
+  ]);
+  const total = porDia.rows.reduce(
+    (t, d) => ({
+      visualizacoes: t.visualizacoes + d.visualizacoes,
+      cliques_whatsapp: t.cliques_whatsapp + d.cliques_whatsapp,
+    }),
+    { visualizacoes: 0, cliques_whatsapp: 0 },
+  );
+  return { desde, dias, total, por_dia: porDia.rows, por_ponto: porPonto.rows };
+}
+
+async function expurgarMetricasAntigas(agora = new Date()) {
+  const { rowCount } = await pool.query('DELETE FROM lojas_metricas_dia WHERE dia < $1::date', [
+    somarDias(hojeComercial(agora), -RETENCAO_METRICAS_DIAS),
+  ]);
+  return rowCount;
+}
+
 const RETENCAO_CONTATOS_MESES = 12;
 
 async function expurgarContatosAntigos() {
@@ -2285,11 +2654,14 @@ const MOTIVO_EXCLUSAO = 'conta excluída pelo titular';
 
 async function anonimizarLojaDaConta(contaId, agora = new Date()) {
   const imagens = [];
+  const noCheckout = [];
   const r = await emTransacao(async (db) => {
     const { rows } = await db.query('SELECT * FROM lojas WHERE conta_id = $1 FOR UPDATE', [contaId]);
     const loja = rows[0];
     if (!loja || loja.anonimizada_em) return null;
-    const { rows: espacos } = await db.query('SELECT id, foto_url FROM lojas_espacos WHERE loja_id = $1', [loja.id]);
+    const { rows: espacos } = await db.query('SELECT id, foto_url, fotos_urls FROM lojas_espacos WHERE loja_id = $1', [
+      loja.id,
+    ]);
     const ids = espacos.map((e) => e.id);
     imagens.push(
       loja.logo_url,
@@ -2298,16 +2670,23 @@ async function anonimizarLojaDaConta(contaId, agora = new Date()) {
       loja.alteracao_pendente?.banner_url,
       ...(loja.galeria_urls || []),
       ...espacos.map((e) => e.foto_url),
+      ...espacos.flatMap((e) => e.fotos_urls || []),
     );
     const contatos = await db.query('DELETE FROM lojas_contatos WHERE loja_id = $1', [loja.id]);
     const avaliacoes = await db.query('DELETE FROM lojas_espacos_avaliacoes WHERE espaco_id = ANY($1::int[])', [ids]);
     await db.query('DELETE FROM lojas_espacos_formatos WHERE espaco_id = ANY($1::int[])', [ids]);
+    // Métricas (só contadores) saem com a loja.
+    await db.query('DELETE FROM lojas_metricas_dia WHERE loja_id = $1', [loja.id]);
     await db.query('DELETE FROM lojas_espacos WHERE loja_id = $1', [loja.id]);
     const { rows: canceladas } = await db.query(
       `UPDATE assinaturas_loja SET status = 'cancelada', cancelada_em = now(), motivo_cancelamento = $2
-        WHERE loja_id = $1 AND status = 'ativa' RETURNING id`,
+        WHERE loja_id = $1 AND status = 'ativa'
+        RETURNING id, checkout_id, checkout_documento, checkout_assinatura, renovacao_cancelada_em`,
       [loja.id, MOTIVO_EXCLUSAO],
     );
+    // Assinatura viva no cartão: a cobrança recorrente para no Checkout,
+    // depois do commit (a chamada não participa da transação).
+    noCheckout.push(...canceladas.filter((a) => a.checkout_assinatura && !a.renovacao_cancelada_em));
     const { rows: contrato } = await db.query('SELECT 1 FROM assinaturas_loja WHERE loja_id = $1 LIMIT 1', [loja.id]);
     const guardaFiscal = Boolean(contrato[0]);
     const { rows: nova } = await db.query(
@@ -2353,6 +2732,7 @@ async function anonimizarLojaDaConta(contaId, agora = new Date()) {
   });
   // Fora da transação: o storage não participa dela (remover de novo é inofensivo).
   if (r) for (const url of imagens.filter(Boolean)) await removerImagemDaLoja(r.loja_id, url);
+  for (const a of noCheckout) await require('./checkout').cancelarNoCheckout(a, r.loja_id, MOTIVO_EXCLUSAO);
   return r;
 }
 
@@ -2373,12 +2753,18 @@ async function anonimizarLojasDeContasExcluidas(agora = new Date()) {
 // pagamentos ficam como registro contábil da Mostraí, sem ninguém identificável
 // pela loja (a conta já foi anonimizada pela regra dela).
 async function expurgarFiscalVencido(agora = new Date()) {
-  const { rowCount } = await pool.query(
+  const { rows } = await pool.query(
     `UPDATE lojas SET razao_social = NULL, documento = NULL, fiscal_expurgado_em = now(), atualizado_em = now()
-      WHERE fiscal_ate < $1::date AND fiscal_expurgado_em IS NULL`,
+      WHERE fiscal_ate < $1::date AND fiscal_expurgado_em IS NULL RETURNING id`,
     [hojeComercial(agora)],
   );
-  return rowCount;
+  // O documento do pagador gravado do Checkout (migration 129) sai junto.
+  if (rows.length) {
+    await pool.query('UPDATE assinaturas_loja SET checkout_documento = NULL WHERE loja_id = ANY($1::int[])', [
+      rows.map((l) => l.id),
+    ]);
+  }
+  return rows.length;
 }
 
 async function rodarRetencao(agora = new Date()) {
@@ -2388,9 +2774,12 @@ async function rodarRetencao(agora = new Date()) {
     candidaturas: await anonimizarCandidaturasRecusadas(),
     avaliacoes: await expurgarAvaliacoesRecusadas(),
     fiscal: await expurgarFiscalVencido(agora),
+    metricas: await expurgarMetricasAntigas(agora),
     // Não é retenção, mas é a mesma volta de hora em hora: os avisos de
     // contrato (5 dias antes do fim e a saída da vitrine) — src/lojas/emails.js.
     contratos: await avisos.verificarContratos(agora),
+    // Assinatura no cartão: o pagamento que o aviso do Checkout não trouxe.
+    cartao: await require('./checkout').conciliar(agora),
   };
 }
 
@@ -2403,6 +2792,18 @@ function iniciarRetencao() {
 }
 
 module.exports = {
+  removerFotoDoEspaco,
+  LIMITE_FOTOS_ESPACO,
+  registrarMetrica,
+  metricasDaLoja,
+  avaliacaoDaLoja,
+  emTransacao,
+  registrarEvento,
+  trocarStatus,
+  assinaturaAtiva,
+  contaDaLoja,
+  trocarPlanoDaDona,
+  assinarDeNovo,
   config,
   LIMITE_SEM_PLANO,
   LIMITE_GALERIA,

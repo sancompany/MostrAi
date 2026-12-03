@@ -58,7 +58,8 @@ const CANDIDATURA = (nome) => ({
   cidade: 'Matão',
   uf: 'SP',
   descricao: 'Painéis no centro',
-  modalidade: 'mensal',
+  // Modelo comercial único (consolidação): a candidatura escolhe o plano.
+  plano_loja_id: 'start',
 });
 
 // Loja na vitrine pelo caminho novo: candidatura + aprovação (mensal) + o
@@ -152,12 +153,18 @@ test('candidatura: loja em rascunho com endereço sugerido, sem o papel "loja"; 
     "SELECT detalhe FROM lojas_eventos WHERE loja_id = $1 AND acao = 'candidatura_recebida'",
     [loja.id],
   );
-  assert.deepStrictEqual(rows[0].detalhe, { modalidade: 'mensal' });
+  assert.deepStrictEqual(rows[0].detalhe, { modalidade: 'mensal', plano: 'start' });
 });
 
 test('aprovação: confirma o endereço, libera o papel "loja", cria o contrato e espera o pagamento — tudo ou nada', async () => {
   const conta = await novaConta();
-  const cand = await lojas.candidatarLoja(conta.id, CANDIDATURA(`Totens ${sufixo()}`));
+  // Candidatura pelo caminho antigo (modalidade, sem plano escolhido): a
+  // aprovação exige o plano.
+  const cand = await lojas.candidatarLoja(conta.id, {
+    ...CANDIDATURA(`Totens ${sufixo()}`),
+    plano_loja_id: null,
+    modalidade: 'mensal',
+  });
   const plano = await novoPlano();
   await assert.rejects(lojas.aprovarCandidatura(cand.id, {}, ADMIN), /plano/);
 
@@ -422,19 +429,31 @@ test('avaliações: nota inicial 5,0 · Novo; pendente não conta; aprovada entr
   assert.strictEqual(rows.length, 0);
 });
 
-test('card enxuto: só foto, logo da loja, nome, estrelas e selo (mais cidade/UF/tipo dos filtros e os endereços)', async () => {
+test('card: foto, nome, localização, duração/horários, preço médio, disponibilidade, estrelas e a loja (consolidação)', async () => {
   const a = await lojaAprovada();
   await pool.query("UPDATE lojas SET logo_url = '/e2e-storage/logo.png' WHERE id = $1", [a.lojaId]);
   await publicar(
     a.lojaId,
-    ESPACO('led-card', { descricao: 'Longa', preco: 100, periodo_preco: 'mes', latitude: -21.6, longitude: -48.3 }),
+    ESPACO('led-card', {
+      descricao: 'Longa',
+      preco: 100,
+      periodo_preco: 'mes',
+      latitude: -21.6,
+      longitude: -48.3,
+      bairro: 'Centro',
+      duracao_anuncio: '15 s por inserção',
+      horario_exibicao: '06:00–22:00',
+    }),
   );
   const card = (await lojas.vitrine({})).find((c) => c.loja_slug === a.slug);
   assert.deepStrictEqual(Object.keys(card).sort(), [
     'avaliacoes_total',
+    'bairro',
     'cidade',
     'disponibilidade',
+    'duracao_anuncio',
     'foto_url',
+    'horario_exibicao',
     'loja_destaque',
     'loja_logo',
     'loja_nome',
@@ -443,15 +462,22 @@ test('card enxuto: só foto, logo da loja, nome, estrelas e selo (mais cidade/UF
     'nome',
     'nota',
     'novo',
+    'periodo_preco',
+    'preco',
     'slug',
     'tipo',
     'uf',
   ]);
+  assert.deepStrictEqual(
+    [card.bairro, card.duracao_anuncio, card.horario_exibicao, card.preco, card.periodo_preco],
+    ['Centro', '15 s por inserção', '06:00–22:00', 100, 'mes'],
+  );
   assert.strictEqual(card.loja_logo, '/e2e-storage/logo.png');
   // A página da loja usa o mesmo card.
   const pagina = await lojas.lojaPublica(a.slug);
   assert.strictEqual(pagina.espacos[0].loja_logo, '/e2e-storage/logo.png');
-  assert.ok(!('preco' in pagina.espacos[0]));
+  assert.strictEqual(pagina.espacos[0].preco, 100);
+  assert.ok(!('descricao' in pagina.espacos[0]) && !('latitude' in pagina.espacos[0]));
   // O detalhe tem tudo, menos dado cadastral.
   const d = await lojas.espacoPublico(a.slug, 'led-card');
   assert.strictEqual(d.espaco.preco, 100);

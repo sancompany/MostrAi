@@ -286,3 +286,42 @@
 .loja-plano { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
 .loja-plano small { color: var(--text-dim); }
 .loja-plano-atual { border-color: var(--loja-cor, #ff7a1a); box-shadow: 0 0 0 2px color-mix(in srgb, var(--loja-cor, #ff7a1a) 25%, transparent); }
+
+/* ---- Consolidação (03/12/2026): card do ponto, planos, Home, página do ponto ---- */
+.espaco-card-local, .espaco-card-exibicao, .espaco-card-preco, .espaco-card-loja { margin: 2px 12px; font-size: .84rem; }
+.espaco-card-local, .espaco-card-exibicao { color: var(--text-dim); }
+.espaco-card-loja { margin-bottom: 12px; font-weight: 600; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.planos-grade, .planos-escolha { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+.plano-cartao { display: grid; gap: 6px; align-content: start; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface, transparent); }
+.plano-nivel-3 { border-color: var(--brand); }
+.plano-nome { font-weight: 700; font-size: 1.05rem; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.plano-preco b { font-size: 1.5rem; }
+.plano-teste { margin: 0; font-size: .82rem; font-weight: 600; color: var(--brand); }
+.plano-recursos { margin: 4px 0 0; padding-left: 18px; font-size: .88rem; }
+.plano-opcao { cursor: pointer; grid-template-columns: auto minmax(0, 1fr); align-items: start; }
+.plano-opcao input { margin-top: 5px; }
+.plano-opcao .plano-corpo { display: grid; gap: 6px; }
+.plano-opcao:has(input:checked) { border-color: var(--brand); background: rgba(255, 122, 26, .06); }
+.plano-home { display: grid; gap: 8px; align-content: start; }
+.home-mkt-lados { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); margin: 16px 0 8px; }
+.home-mkt-sub { margin: 28px 0 12px; }
+.home-mkt-destaque { display: inline-block; margin: 0 0 12px; padding: 4px 12px; border-radius: 999px; background: rgba(255, 122, 26, .12); color: var(--brand); font-weight: 700; }
+.espaco-ficha { display: grid; gap: 6px 16px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin: 10px 0; }
+.espaco-ficha dt { font-size: .76rem; color: var(--text-dim); }
+.espaco-ficha dd { margin: 0; font-weight: 600; }
+.espaco-fotos-extra { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+.espaco-fotos-extra img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: var(--radius-campo); }
+.loja-cartao { display: grid; gap: 10px; margin-bottom: 18px; }
+.loja-cartao-topo { display: flex; gap: 10px; align-items: center; }
+.loja-cartao-topo .card-loja-logo { position: static; }
+.loja-cartao-nome { font-size: 1.02rem; }
+.metricas-grade { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin: 10px 0; }
+.metrica { padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-campo); }
+.metrica b { display: block; font-size: 1.5rem; }
+.assinatura-caixa { display: grid; gap: 10px; }
+.metricas-rolagem { overflow-x: auto; }
+.tabela-metricas { width: 100%; border-collapse: collapse; font-size: .88rem; }
+.tabela-metricas th, .tabela-metricas td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: left; }
+.tabela-metricas td + td, .tabela-metricas th + th { text-align: right; }
+.assinatura-teste { margin: 0; padding: 10px 12px; border-radius: var(--radius-campo); background: rgba(255, 122, 26, .1); }
+#fotosExtraPainel figure { display: grid; gap: 4px; }
