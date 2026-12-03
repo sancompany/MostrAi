@@ -20,6 +20,22 @@ A página "Telas do Marketplace" (grafo interativo, anterior à Etapa 1) é a ve
 itens; ela junta estados e janelas que aqui aparecem separados. A estrutura
 completa para o diagrama está na seção 2.3.
 
+**Consolidação de 03/12/2026 (migration 129) — o que mudou nas telas.** As
+seções abaixo descrevem as telas até a Etapa 1; onde a consolidação mexeu,
+vale este resumo:
+
+| Tela | Mudança |
+|---|---|
+| Home (`public/index.html`, `#marketplaceHome`, `public/vitrine/marketplace-home.js`) | Seção nova, só com a chave ligada (`data-mkt`): "Para quem quer anunciar" e "Para quem tem tela ou ponto", 4 pontos em destaque (os primeiros de `GET /marketplace/api/espacos`, já na ordem do plano) com "Ver todos no Marketplace", os 3 cards de plano ("3 dias grátis + assinatura mensal no cartão", botão "Começar no X" → `/anunciante/criar-loja?plano=X`) e o CTA "Criar minha loja". |
+| Criar minha loja | Escolha do plano (cards de rádio, `?plano=` marca um), WhatsApp obrigatório, telefone e e-mail opcionais, cidade/UF e "Localização"; o texto diz 3 dias grátis a partir da aprovação, sem cartão, e a 1ª mensalidade na assinatura. Sem "modalidade". Em análise: mostra o plano escolhido. |
+| Painel → aba 05 "Publicação & plano" | Caixa "Assinatura": contagem do teste ("faltam N dias"), "Assinar no cartão · R$X/mês" (→ San Checkout; volta em `?aba=publicacao`), "Atualizar cartão" (cartão recusado), "Cancelar renovação" (confirmação), pago até / próxima cobrança; cards dos 3 planos com "Trocar para o X" (antes do 1º pagamento) ou "Assinar o X" (depois que o mês pago acabou). Plano Pro: caixa "Métricas dos últimos 30 dias" (visualizações, cliques no WhatsApp, por ponto). O topo do painel ganha os estados "O teste grátis acabou" e "Aprovada — falta assinar", com o botão "Ver assinatura". |
+| Painel → diálogo do espaço | Campos "Duração do anúncio", "Horários de exibição", "WhatsApp deste ponto" e "Preço médio (vazio = Sob consulta)"; no ponto já salvo, "Mais fotos do ponto" (até 4, adicionar e remover). |
+| Card do ponto (vitrine, loja, Home) | Foto, nome, local (bairro, cidade/UF), duração/horários, preço médio ou "Sob consulta", disponibilidade, estrelas e o nome da loja com o selo. |
+| Página do ponto | Ficha (duração, horários, preço médio), fotos extras, "Falar no WhatsApp" (`wa.me` com o nome do ponto; o clique soma nas métricas) e o card "Quem anuncia este ponto" (logo, nome, selo, cidade/UF, nota da loja, "Ver loja completa"). |
+| Página da loja | A nota da loja (média das avaliações aprovadas dos pontos) ao lado do selo. |
+| Admin → "Aprovar…" | Só o plano mensal (com o escolhido pela loja marcado) e o início; sem "Por taxa"/"Anual+". Candidatura mostra "Plano escolhido". Ficha do contrato: teste grátis e o estado do cartão (assinatura ativa, renovação cancelada, cobrança recusada). Plano de loja: "Dias de teste grátis". |
+| E-mails | Aprovação com os 3 dias grátis e o passo da assinatura; "teste acabando" (último dia ou véspera); "cartão recusado" com o link de troca de cartão; "fora da vitrine" também pelo fim do teste. |
+
 **Como ler.** Cada item tem um **ID** (usado na teia de conexões da seção 2), o
 tipo, onde fica, o que exibe ou faz, **de onde chega** e **para onde leva**.
 

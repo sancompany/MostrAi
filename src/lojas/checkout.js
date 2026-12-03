@@ -464,7 +464,9 @@ async function processarWebhook(payload) {
 // um pagamento pode ter acontecido sem o aviso chegar:
 //   · checkout aberto nos últimos 3 dias e nada pago ainda;
 //   · renovação do mês: o último dia pago é ontem, hoje ou está na tolerância.
-// No máximo 30 por volta. Erro numa não para as outras.
+// No máximo 30 por volta, em ordem aleatória (com mais de 30 elegíveis, uma
+// ordem fixa conferiria sempre as mesmas e deixaria as outras de fora). Erro
+// numa não para as outras.
 async function conciliar(agora = new Date()) {
   if (!ativo() || !configurado()) return { conferidas: 0, creditadas: 0 };
   const hoje = hojeComercial(agora);
@@ -475,7 +477,7 @@ async function conciliar(agora = new Date()) {
                 AND e.acao = 'checkout_iniciado' AND e.ocorrido_em > now() - interval '3 days'))
           OR (s.checkout_assinatura IS NOT NULL AND s.renovacao_cancelada_em IS NULL
               AND s.pago_ate BETWEEN $1::date - 1 - s.dias_tolerancia AND $1::date + 1))
-      ORDER BY s.id LIMIT 30`,
+      ORDER BY random() LIMIT 30`,
     [hoje],
   );
   let creditadas = 0;

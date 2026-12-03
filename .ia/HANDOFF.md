@@ -1,6 +1,30 @@
 # Current Handoff
 
 ## Updated
+2026-12-03 — **Marketplace: consolidação final** (pedido do dono, "PROMPT
+MESTRE"), mesma branch/PR #174, junto da Etapa 1. Migration 129 (aditiva, só
+Marketplace, RLS nas 11 tabelas). Modelo comercial único: 3 planos mensais
+(Start/Essencial/Pro) só no cartão pelo San Checkout, 3 dias grátis SEM
+cartão a partir da aprovação (decisões do dono: "grátis sem cartão" e "admin
+aprova antes"); sem assinatura paga a loja sai da vitrine sozinha.
+`src/lojas/checkout.js`: `GET /plano/loja-<uuid>` e o webhook `assinatura`
+desviados pelo prefixo em `src/financeiro/routes.js` e `webhook-inbox.js`
+(única mudança na Core — UUID puro segue igual). Crédito idempotente por
+`chargeId`, recusa (e-mail com link `&renovar=`), cancelamento, estorno,
+conciliação horária (30 por volta, ordem aleatória). Painel aba 05 com a
+assinatura; ponto com duração/horários/WhatsApp/4 fotos; card da loja na
+página do ponto; métricas do Pro (`lojas_metricas_dia`, só contadores);
+seção do Marketplace na Home; Admin só aprova plano mensal. Termos §7 e
+Política reescritos (anteriores em `public/legal/*-2026-11.html` e
+`politica-de-privacidade-2026-12.html`). Testes:
+`tests/marketplace-consolidacao.test.js`.
+Não desfazer sem contexto: o teste é um só por loja (`assinarDeNovo` usa
+`semTeste`); depois de pago, plano não muda (cancelar + assinar de novo — o
+Checkout congela o valor); suspensão pelo Admin NÃO cancela o cartão
+(encerrar e cancelar contrato, sim). Local: a fila de curadoria do Admin
+mostra 300; o banco local de teste acumula pendentes entre rodadas e faz 4
+testes antigos falharem — no banco limpo passam.
+
 2026-12-03 — **Marketplace: Etapa 1 de refinamento** (pedido do dono), branch
 `claude/beautiful-faraday-cjq1nt-marketplace-melhorias` (PR #174). Migration
 128 (aditiva, só tabelas do Marketplace): `planos_loja`/`assinaturas_loja`

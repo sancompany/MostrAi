@@ -2425,7 +2425,11 @@ async function aprovarLoja(lojaId, dados, autor, agora = new Date()) {
     }
     await trocarStatus(db, lojaId, 'rascunho', status, null, autor);
     if (modalidade !== 'taxa') {
-      assinatura = await criarAssinatura(lojaId, { plano_loja_id: planoId, inicio: dados.inicio }, autor, agora, db);
+      // Contrato novo = cartão (modelo único): o id do Checkout nasce já na
+      // aprovação, com ou sem dias de teste no plano.
+      assinatura = await criarAssinatura(lojaId, { plano_loja_id: planoId, inicio: dados.inicio }, autor, agora, db, {
+        cartao: true,
+      });
     }
     await require('../conta/modos').adicionarPapel(loja.conta_id, 'loja', db);
     await registrarEvento(

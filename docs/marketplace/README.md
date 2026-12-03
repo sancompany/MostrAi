@@ -1,15 +1,20 @@
 # Marketplace de Lojas — porta de entrada
 
 Lojas de terceiros (empresas de mídia, donos de painel, totem ou tela) com
-vitrine pública dentro da Mostraí, em uma de três modalidades comerciais
-(por taxa, contrato Mensal ou contrato Anual+).
+vitrine pública dentro da Mostraí. **Modelo comercial único desde a
+consolidação de 03/12/2026 (migration 129):** três planos mensais — Start
+R$29, Essencial R$69, Pro R$99 — só no cartão, pelo San Checkout, com 3 dias
+grátis sem cartão a partir da aprovação. "Por taxa" e "Anual+" seguem no
+banco só para as lojas que já estavam neles; não há contratação nova neles.
 
-**O funil** (migration 126, pedido do dono de 30/11/2026):
+**O funil:**
 
 ```
-criar conta → candidatura com modalidade → aprovação no Admin
-  → pagamento (só Mensal/Anual+) → configuração da loja
-  → aprovação de CADA espaço → vitrine
+criar conta → candidatura com o PLANO escolhido → aprovação no Admin
+  → 3 dias grátis, SEM cartão (loja ativa e na vitrine)
+  → configuração da loja → aprovação de CADA ponto → vitrine
+  → "Assinar no cartão" no painel (1ª mensalidade cobrada NA HORA)
+  → sem assinatura paga no fim do teste: sai da vitrine sozinha
 ```
 Decisão do dono em 26/11/2026; exceção registrada no `CONSTRAINTS.md`
 ("Exceções registradas"). Auditoria e plano completos: os relatórios de
@@ -27,10 +32,72 @@ Decisão do dono em 26/11/2026; exceção registrada no `CONSTRAINTS.md`
 | Funil completo | **feita** (migration 126): modalidade na candidatura (taxa, Mensal, Anual+), condições comerciais estruturadas para a V2 do San Checkout, gate de pagamento (`aguardando_pagamento`), curadoria individual de cada espaço (fila no Admin, aprovar ou pedir ajuste com motivo, mudança crítica volta à fila), filtros/ordem/busca da vitrine, prévia de link (`og:*`) e compartilhar, anti-spam (campo isca e envio repetido), avisos no painel |
 | Pacote da auditoria (01/12/2026) | **feita** (migration 127): e-mails pela fila (`src/lojas/emails.js` — Admin, dona, lead, contrato), imagens regravadas sem EXIF/GPS e redimensionadas com o arquivo antigo fora do bucket, LGPD na exclusão da conta (loja anonimizada na hora, fiscal 5 anos, expurgo), curadoria do perfil público (nome, logo, telefone, e-mail), CPF/CNPJ com dígito verificador, limitador do pedido por destino (CGNAT), filtros longe do botão do WhatsApp no celular, `/sitemap.xml` com as lojas |
 | Etapa 1 de refinamento (03/12/2026) | **feita** (migration 128): conta única → "Criar loja" (volta ao formulário depois do login/cadastro, CTAs na Home, no menu público e no painel da conta, formulário preenchido com a conta, CPF ou CNPJ — razão social obrigatória só com CNPJ), planos Start/Essencial/Pro com limite de espaços (3/10/ilimitado) e destaque na vitrine (Pro → Essencial → Start), painel da dona em 5 abas (identidade, comercial, conteúdo e galeria, personalização e SEO, publicação e plano), pré-visualização, página da loja com banner, selo, categoria, horários, endereço e mapa, redes, galeria e "Falar no WhatsApp" |
+| Consolidação final (03/12/2026) | **feita** (migration 129): modelo único (3 planos mensais no cartão, San Checkout, `src/lojas/checkout.js`), 3 dias grátis sem cartão a partir da aprovação, bloqueio automático (fim do teste, cartão recusado ou renovação cancelada passada a tolerância), troca de plano antes do 1º pagamento, "assinar de novo", conciliação horária; ponto com duração do anúncio, horários de exibição, WhatsApp próprio e até 4 fotos extras; card e página do ponto com o card da loja; métricas do Pro; seção do Marketplace na Home; Termos §7 e Política atualizados |
 | Telas de loja no player (modo Completo) | não feita — exige a Etapa 2 antes |
 | Venda ao comprador, pedido, split | **vetada** até a V2 do San Checkout (conta PJ, subcontas) |
-| Cobrança do plano de loja pelo San Checkout | não feita — o pagamento é registrado pelo Admin |
+| Cobrança do plano de loja pelo San Checkout | **feita** na consolidação — o Admin ainda pode registrar pagamento combinado por fora |
 | Cobrança da taxa por venda | não existe — não há venda pela plataforma até a V2; a loja por taxa fica na vitrine sem pagar nada à Mostraí até lá |
+
+## Modelo comercial único (consolidação, 03/12/2026)
+
+| Plano | Valor | Pontos ativos | Destaque | Extra |
+|---|---|---|---|---|
+| Start | R$ 29/mês | 3 | nível 1 | vitrine + WhatsApp |
+| Essencial | R$ 69/mês | 10 | nível 2 (antes do Start) | selo "Loja Verificada" |
+| Pro | R$ 99/mês | ilimitado | nível 3 (topo) | selo "Pro" + métricas |
+
+Decisões do dono (03/12/2026): teste **grátis sem cartão** e o teste
+**começa na aprovação do Admin**. O San Checkout não tem carência (API.md
+7.6), então a 1ª mensalidade é cobrada quando a dona assina; nenhum texto
+promete cobrança automática depois do teste.
+
+- **Teste** (`planos_loja.dias_teste`, 3 nos oficiais; `assinaturas_loja.teste_ate`
+  = início + 2). Um só por loja: "assinar de novo" nunca ganha outro.
+  Visibilidade (`visivelSql`): sem pagamento e com teste/checkout, a loja
+  aparece até `teste_ate`; depois, só com `pago_ate + tolerância >= hoje`.
+  `situacao`: `teste_encerrado`; sem teste e sem pagamento,
+  `aguardando_pagamento`.
+- **Cartão** (`src/lojas/checkout.js`). O id que vai ao Checkout é
+  `assinaturas_loja.checkout_id` = `loja-<uuid>` (CHECK no banco). A rota
+  `GET /plano/:id` e o processador `assinatura` da inbox de webhooks da Core
+  só **desviam pelo prefixo**: UUID puro segue o caminho de sempre da Core.
+  Mesma chave, mesmo HMAC, mesmo token de renovação (é o mesmo contratante
+  no Checkout).
+  - `criada`/`cobranca_confirmada` → `creditarCiclo`: um mês por `chargeId`
+    (UNIQUE em `assinaturas_loja_pagamentos.charge_id`), emenda no último dia
+    pago se dentro da tolerância, `fim = pago_ate + tolerância`; ativa a loja
+    em `aguardando_pagamento`. Valor diferente do plano: evento
+    `pagamento_valor_divergente` para o Admin.
+  - `cobranca_falhou` → `cobranca_falhou_em` + e-mail com o link de troca de
+    cartão (`&renovar=<token>`). A loja segue na tolerância e sai depois.
+  - `cancelada` → sem nada pago é só desistência do pop-up; pago, a
+    renovação para e `fim = pago_ate` (sem tolerância).
+  - `cobranca_estornada` total / `cobranca_contestada` → o ciclo é desfeito
+    (`pago_ate` volta ao anterior). Parcial: só histórico.
+  - Documento diferente do confirmado: nada é creditado. Aviso de outra
+    assinatura da Asaas (trocada pelo link de cartão): só histórico. Os avisos
+    sem crédito são deduplicados em `lojas_checkout_eventos`
+    (`evento|eventoId`).
+  - **Conciliação** (`conciliar`, de hora em hora junto da retenção, 30 por
+    volta em ordem aleatória): checkout aberto nos últimos 3 dias sem
+    pagamento, e a janela de renovação. Usa `consultarAssinatura` da Core.
+- **Dona** (aba 05): assinar (link do Checkout), atualizar cartão, cancelar
+  renovação (cancela no Checkout ANTES de marcar aqui), trocar de plano
+  antes do 1º pagamento (cabendo os pontos) e assinar de novo depois que o
+  mês pago acabou. Depois de pago, a assinatura não muda de valor (§5.6 do
+  Checkout): troca = cancelar e assinar de novo.
+- **Admin**: aprova só nos planos mensais (taxa e anual: 400), com o plano
+  escolhido marcado; encerrar a loja ou cancelar o contrato também cancela
+  no Checkout. **Suspender não cancela o cartão** (a loja sai da vitrine; se
+  a suspensão for longa, o Admin cancela o contrato).
+- **Ponto**: `duracao_anuncio`, `horario_exibicao`, `whatsapp` (vazio = o
+  da loja; o botão usa `whatsapp_contato`), `fotos_urls` (até 4, sem EXIF,
+  arquivo apagado ao tirar). Mudar fotos ou WhatsApp de ponto aprovado volta
+  à curadoria.
+- **Métricas do Pro** (`lojas_metricas_dia`): visualizações das páginas da
+  loja e do ponto (contadas nas APIs públicas) e cliques no WhatsApp
+  (`POST /marketplace/api/lojas/:slug/whatsapp`, beacon). Só contadores, sem
+  IP nem cookie; 400 dias.
 
 ## Regras (o que o código garante)
 
@@ -330,8 +397,11 @@ Cada mudança fica em `lojas_eventos` (`loja_aprovada`,
 - **Modalidade por taxa.** Sem venda pela plataforma até a V2, a loja por
   taxa fica na vitrine sem pagar nada à Mostraí: o percentual está gravado,
   mas não há sobre o que cobrar.
-- **Plano de loja.** Não é cobrado pelo Checkout: o Admin registra o
-  pagamento à mão.
+- **Plano de loja no cartão.** Se a dona abrir o Checkout no plano A,
+  trocar para o B e pagar o A na janela já aberta, o pagamento entra com o
+  valor do A e fica o evento `pagamento_valor_divergente` para o Admin
+  conferir. Contrato antigo (mensal de 1 mês, sem `checkout_id`) ganha o id
+  na primeira vez que a dona clica em "Assinar".
 - **Avaliação.** Não exige conta nem prova de contratação: o filtro é a
   moderação do Admin e o limitador por IP.
 - **Volta do login** (resolvido em 03/12/2026). O login e o cadastro voltam
@@ -339,8 +409,9 @@ Cada mudança fica em `lojas_eventos` (`loja_aprovada`,
   `/anunciante/criar-loja`, `/anunciante/minha-loja` e
   `/anunciante/minha-loja/previa` (lista fechada em `public/config.js`,
   `destinoDeVolta` — sem redirecionamento aberto).
-- **WhatsApp.** O botão abre `wa.me` com o texto pronto no aparelho de quem
-  visita; a Mostraí não manda nada ao WhatsApp nem registra o clique.
+- **WhatsApp.** O botão abre `wa.me` com o texto pronto (com o nome do ponto)
+  no aparelho de quem visita; a Mostraí não manda nada ao WhatsApp — só
+  soma o clique no contador do dia (métricas do Pro).
 - **Galeria sem revisão prévia.** A foto aparece na hora; o Admin modera
   tirando a foto (decisão provisória, a confirmar com o dono).
 
@@ -349,7 +420,9 @@ Cada mudança fica em `lojas_eventos` (`loja_aprovada`,
 1. ~~Ligar `MARKETPLACE_ATIVO=1` em produção~~ — **ligado em 30/11/2026**
    com autorização do dono, depois do funil (PR #170). Desligar = tirar a
    variável no Northflank; nada se apaga.
-2. Cobrar o plano de loja pelo San Checkout (assinatura de contratante próprio).
+2. ~~Cobrar o plano de loja pelo San Checkout~~ — **feito** na consolidação
+   (03/12/2026), no mesmo contratante da Core. O dono confere no painel do
+   Checkout se "assinatura no cartão" está habilitada para o contratante.
 3. Modo Completo (tela de loja no player): só depois da Etapa 2.
 4. V2 do San Checkout para a venda ao comprador (e, com ela, a cobrança da
    taxa por venda).
@@ -375,3 +448,9 @@ Cada mudança fica em `lojas_eventos` (`loja_aprovada`,
    não foi mexida — os dados novos (banner, galeria, WhatsApp, endereço e
    mapa da loja, horários, redes, site) estão no inventário e entram na
    próxima revisão da Política.
+10. Consolidação (03/12/2026), a confirmar: (a) suspensão pelo Admin não
+    cancela a cobrança no cartão; (b) "Por taxa" e "Anual+" antigos seguem
+    até o fim do contrato, sem migração automática para os planos novos; (c)
+    tolerância depois da recusa do cartão = a do plano; (d) **revisão por
+    advogado** do Termos §7 (teste, assinatura, cancelamento) e da Política
+    antes de divulgar; quem já tem loja deve ser avisado da mudança.
