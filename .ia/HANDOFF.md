@@ -1,6 +1,17 @@
 # Current Handoff
 
 ## Updated
+2026-12-03 (noite) — **PR #176 em produção** (squash `f9b6542`). Branch
+`claude/beautiful-faraday-cjq1nt-marketplace-categorias`: **categorias
+criadas pela loja** (migration 130, `lojas_categorias` com RLS sem política,
+padrão da 031). Regras que não se desfazem sem contexto: chave composta
+`(categoria_id, loja_id)` com `ON DELETE SET NULL (categoria_id)` (PG15+;
+produção é 17) — excluir categoria nunca apaga ponto; limite 30 por loja;
+nome sem `<>`, único por loja via `slug`; trocar categoria não é campo
+crítico; categoria não passa pela curadoria. Rotas em
+`/anunciante/api/minha-loja/categorias` (pedido do dono) e
+`/conta/loja/categorias` (o painel). Aba 03 virou "Conteúdo & produtos".
+
 2026-12-03 (fim de tarde) — **PR #175 em produção** (squash `b01d9d4`,
 `deployedSHA` conferido). Branch `claude/beautiful-faraday-cjq1nt-marketplace-formatos`:
 posicionamento multi-formato do Marketplace (regra do dono: catálogo aberto

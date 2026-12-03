@@ -18,7 +18,8 @@
     $('espacoFoto').innerHTML = `${V.foto(e.foto_url, e.nome)}${V.logoDaLoja(loja.logo_url, loja.nome)}`;
     $('espacoTipo').textContent = `${V.TIPOS[e.tipo] || e.tipo} · ${loja.nome}`;
     $('espacoNome').textContent = e.nome;
-    $('espacoSelos').innerHTML = `${V.estrelas(e)}${V.seloDisponibilidade(e.disponibilidade)}`;
+    $('espacoSelos').innerHTML =
+      `${V.seloCategoria(e.categoria)}${V.estrelas(e)}${V.seloDisponibilidade(e.disponibilidade)}`;
     $('espacoOnde').textContent = V.onde(e);
     const medidas = [
       e.medidas,

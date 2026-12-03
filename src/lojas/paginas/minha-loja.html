@@ -41,7 +41,7 @@
           <div class="loja-abas" role="tablist" aria-label="Configuração da loja">
             <button type="button" role="tab" id="tab-identidade" aria-controls="aba-identidade" aria-selected="true" data-aba="identidade"><span>01</span> Identidade</button>
             <button type="button" role="tab" id="tab-comercial" aria-controls="aba-comercial" aria-selected="false" tabindex="-1" data-aba="comercial"><span>02</span> Informações comerciais</button>
-            <button type="button" role="tab" id="tab-conteudo" aria-controls="aba-conteudo" aria-selected="false" tabindex="-1" data-aba="conteudo"><span>03</span> Conteúdo &amp; galeria</button>
+            <button type="button" role="tab" id="tab-conteudo" aria-controls="aba-conteudo" aria-selected="false" tabindex="-1" data-aba="conteudo"><span>03</span> Conteúdo &amp; produtos</button>
             <button type="button" role="tab" id="tab-seo" aria-controls="aba-seo" aria-selected="false" tabindex="-1" data-aba="seo"><span>04</span> Personalização &amp; SEO</button>
             <button type="button" role="tab" id="tab-publicacao" aria-controls="aba-publicacao" aria-selected="false" tabindex="-1" data-aba="publicacao"><span>05</span> Publicação &amp; plano</button>
           </div>
@@ -127,6 +127,21 @@
             <div class="card u-m-0 u-mw-livre">
               <p class="loja-uso-plano" id="usoPlano"></p>
               <p class="u-m-0"><a class="btn ghost mini" href="#tituloEspacos">Gerenciar os espaços (pontos)</a></p>
+            </div>
+            <div class="card u-m-0 u-mw-livre" id="blocoCategorias">
+              <h3 class="loja-subtitulo-painel" id="tituloCategorias">Categorias da minha loja</h3>
+              <p class="u-dim u-fs-78">Organize os seus pontos do jeito do seu negócio — por exemplo, "Painel de LED", "Outdoor beira de pista", "Outdoor de lona" ou "Totem indoor". A página da loja mostra um filtro por categoria e cada card leva a categoria. Até <span id="limiteCategorias">30</span> categorias.</p>
+              <form class="categoria-nova" id="formCategoria" novalidate>
+                <div>
+                  <label for="cNome">Nova categoria</label>
+                  <input id="cNome" name="nome" maxlength="60" required autocomplete="off" placeholder="Ex.: Painel de LED, Outdoor beira de pista, Lona...">
+                </div>
+                <button class="btn primary mini" type="submit" id="btnCriarCategoria">Criar categoria</button>
+              </form>
+              <p class="form-msg" id="msgCategoria" role="status" aria-live="polite"></p>
+              <ul class="lista-categorias" id="listaCategorias" aria-labelledby="tituloCategorias"></ul>
+            </div>
+            <div class="card u-m-0 u-mw-livre">
               <h3 class="loja-subtitulo-painel">Galeria da empresa</h3>
               <p class="u-dim u-fs-78">Fotos da estrutura, da equipe e de trabalhos já feitos: até 8, sem localização nem dados do aparelho.</p>
               <div class="loja-galeria loja-galeria-painel" id="galeriaPainel"></div>
@@ -238,6 +253,13 @@
         <div class="field-row">
           <div class="u-col-2"><label for="eNome">Nome</label><input id="eNome" name="nome" maxlength="80" required placeholder="Ex.: Outdoor da Rodovia SP-310, km 230"></div>
           <div class="u-col"><label for="eTipo">Tipo</label><select id="eTipo" name="tipo" required></select></div>
+        </div>
+        <div class="field-row">
+          <div class="u-col"><label for="eCategoria">Categoria <span class="u-fw-400">*da sua loja, opcional</span></label><select id="eCategoria" name="categoria_id"><option value="">Sem categoria</option></select></div>
+          <div class="u-col">
+            <label for="eCategoriaNova">Criar categoria agora <span class="u-fw-400">*sem perder o que já preencheu</span></label>
+            <div class="categoria-rapida"><input id="eCategoriaNova" maxlength="60" autocomplete="off" placeholder="Ex.: Outdoor de lona"><button type="button" class="btn ghost mini" id="btnCategoriaRapida">Criar</button></div>
+          </div>
         </div>
         <div class="field-row" id="linhaSlug">
           <div class="u-col"><label for="eSlug">Endereço do espaço</label><input id="eSlug" name="slug" maxlength="60" pattern="[a-z0-9-]+" placeholder="outdoor-sp310-km230"></div>

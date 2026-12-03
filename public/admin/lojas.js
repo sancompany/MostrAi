@@ -353,7 +353,7 @@
             (
               e,
             ) => `<tr><td><b>${esc(e.nome)}</b>${e.bloqueado_admin_em ? `<small class="cat-detalhe u-txt-erro">bloqueado: ${esc(e.bloqueado_motivo)}</small>` : ''}</td>
-              <td>${esc(TIPOS[e.tipo] || e.tipo)}</td><td>${esc(e.cidade)}/${esc(e.uf)}</td><td>${esc(STATUS_ESPACO[e.status] || e.status)}</td>
+              <td>${esc(TIPOS[e.tipo] || e.tipo)}${e.categoria?.nome ? `<small class="cat-detalhe">${esc(e.categoria.nome)}</small>` : ''}</td><td>${esc(e.cidade)}/${esc(e.uf)}</td><td>${esc(STATUS_ESPACO[e.status] || e.status)}</td>
               <td class="u-ta-r">${
                 e.bloqueado_admin_em
                   ? `<button type="button" class="btn-linha" data-liberar="${e.id}">Liberar</button>`
@@ -362,6 +362,18 @@
           )
           .join('')}</tbody></table>`
       : vazio('Nenhum espaço cadastrado', 'A dona da loja cadastra os espaços pelo painel dela.');
+
+    // Categorias criadas pela loja (migration 130): sem curadoria prévia — o
+    // Admin exclui uma imprópria (os espaços ficam "Sem categoria").
+    const categorias = l.categorias || [];
+    const listaCategorias = categorias.length
+      ? `<table class="lojas-tabela"><thead><tr><th>Categoria</th><th>Espaços</th><th><span class="u-sr">Ação</span></th></tr></thead><tbody>${categorias
+          .map(
+            (c) => `<tr><td>${esc(c.nome)}</td><td>${esc(c.total_espacos)}</td>
+              <td class="u-ta-r"><button type="button" class="btn-linha" data-excluir-categoria="${esc(c.id)}" data-nome="${esc(c.nome)}">Excluir</button></td></tr>`,
+          )
+          .join('')}</tbody></table>`
+      : '<p class="u-dim">A loja ainda não criou categorias.</p>';
 
     const h = l.historico || { assinaturas: [], eventos: [] };
     const historicoPagamentos = h.assinaturas.length
@@ -435,6 +447,8 @@
         ${c.modalidade === 'taxa' && !a ? '<p class="u-dim">Modalidade por taxa: sem contrato nem mensalidade.</p>' : contrato}
         <h4 class="lojas-titulo">Espaços (${espacos.length})</h4>
         ${tabelaEspacos}
+        <h4 class="lojas-titulo">Categorias da loja (${categorias.length})</h4>
+        ${listaCategorias}
         <h4 class="lojas-titulo">Pedidos de orçamento (${l.contatos?.total ?? 0}${l.contatos?.novos ? `, ${l.contatos.novos} novos` : ''})</h4>
         ${listaContatos}
         <h4 class="lojas-titulo">Contratos e pagamentos</h4>
@@ -607,6 +621,26 @@
     );
 
     ligarModeracao(el, lojaId, recarregar);
+
+    el.querySelectorAll('[data-excluir-categoria]').forEach((b) =>
+      b.addEventListener('click', async () => {
+        const ok = await confirmarModal({
+          titulo: 'Excluir categoria',
+          texto: `<p>Excluir a categoria <b>${esc(b.dataset.nome)}</b>? Os espaços dela continuam cadastrados, sem categoria.</p>`,
+          botao: 'Excluir',
+        });
+        if (!ok) return;
+        try {
+          const r = await enviar(`/admin/lojas/${lojaId}/categorias/${b.dataset.excluirCategoria}`, 'DELETE');
+          toast(
+            `Categoria excluída${r?.espacos_sem_categoria ? ` — ${r.espacos_sem_categoria} espaço(s) sem categoria` : ''}.`,
+          );
+          recarregar();
+        } catch (err) {
+          toast(err.message, 'err');
+        }
+      }),
+    );
   }
 
   // Bloquear / liberar espaço (ficha da loja e aba Moderação).

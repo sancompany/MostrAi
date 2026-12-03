@@ -2396,7 +2396,7 @@ O caminho de uma loja: conta → candidatura com modalidade → aprovação no A
 **abrirAba(nome) — as 5 abas do painel** — Mostra um painel e esconde os outros, com `aria-selected`, o endereço `#aba-<nome>` e as setas do teclado. Cada aba tem o seu formulário e a sua mensagem.
   · `public/vitrine/minha-loja.page.js` · papéis: conta dona
   · ← carga do painel e o hash do endereço  → `preencherForm`, `desenharUsoDoPlano`, `desenharGaleria`, `desenharPublicacao`
-  · **cliente sabe:** "Sua loja em 5 passos": Identidade, Informações comerciais, Conteúdo & galeria, Personalização & SEO, Publicação & plano.
+  · **cliente sabe:** "Sua loja em 5 passos": Identidade, Informações comerciais, Conteúdo & produtos (com as categorias da loja), Personalização & SEO, Publicação & plano.
 
 ### Fios soltos desta superfície
 
