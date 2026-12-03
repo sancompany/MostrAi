@@ -62,6 +62,16 @@ async function assinaturaComLoja(where, param, db = pool) {
 // regra da Core (documentoDaAssinatura, AUD-006).
 const documentoDe = (a) => soDigitos(a.checkout_documento || a.documento);
 
+// O Checkout só trabalha com o documento em dígitos: a pop-up dele faz
+// `replace(/\D/g, '')` e o token de renovação é conferido contra isso (ver
+// soDigitos em src/financeiro/san-checkout.js). O CNPJ alfanumérico (IN RFB
+// 2.229/2024), que o cadastro da loja aceita, perderia as letras e viraria
+// outro documento — consulta, cancelamento e troca de cartão errariam a
+// assinatura. Até o Checkout aceitar letra, esse documento não vai para o
+// cartão: a dona recebe o motivo antes, em vez de uma assinatura quebrada.
+const documentoComLetra = (a) => /[A-Za-z]/.test(String(a.checkout_documento || a.documento || ''));
+const ERRO_CNPJ_COM_LETRA = 'o pagamento no cartão ainda não aceita CNPJ com letras — fale com a Mostraí';
+
 // ------------------------------------------------------------------ GET /plano/<checkout_id>
 // Só com o Marketplace ligado, e só assinatura em curso que ainda pode ser
 // cobrada (loja ativa ou esperando o primeiro pagamento, sem renovação
@@ -70,7 +80,7 @@ const documentoDe = (a) => soDigitos(a.checkout_documento || a.documento);
 async function respostaPlano(checkoutId) {
   if (!ativo() || !ehDaLoja(checkoutId)) return null;
   const a = await assinaturaComLoja('s.checkout_id = $1', checkoutId);
-  if (a?.status !== 'ativa' || a.renovacao_cancelada_em || a.anonimizada_em) return null;
+  if (a?.status !== 'ativa' || a.renovacao_cancelada_em || a.anonimizada_em || documentoComLetra(a)) return null;
   if (!['ativa', 'aguardando_pagamento'].includes(a.loja_status)) return null;
   const telefone = soDigitos(a.loja_whatsapp || a.loja_telefone);
   return {
@@ -137,6 +147,7 @@ async function iniciarAssinatura(lojaId, autor) {
     ]);
   }
   if (!documentoDe(a)) throw new ErroLoja('a loja precisa do CNPJ ou CPF para assinar — fale com a Mostraí', 409);
+  if (documentoComLetra(a)) throw new ErroLoja(ERRO_CNPJ_COM_LETRA, 409);
   await repo().registrarEvento(
     pool,
     lojaId,
@@ -153,6 +164,7 @@ async function linkDoCartao(lojaId) {
   if (!a?.checkout_assinatura || a.renovacao_cancelada_em) {
     throw new ErroLoja('não há assinatura no cartão para atualizar', 409);
   }
+  if (documentoComLetra(a)) throw new ErroLoja(ERRO_CNPJ_COM_LETRA, 409);
   const link = linkRenovar(a);
   if (!link) throw new ErroLoja('não foi possível montar o link do cartão — fale com a Mostraí', 503);
   return { checkoutUrl: link };
@@ -274,19 +286,33 @@ async function creditarCiclo(checkoutId, { chargeId, valor, dia, assinaturaAsaas
     const fim = somarDias(pagoAte, a.dias_tolerancia);
     const fimFinal = diaTexto(a.fim) > fim ? diaTexto(a.fim) : fim;
     const doc = soDigitos(documento);
+    const assinaturaPaga = assinaturaAsaas ? String(assinaturaAsaas).slice(0, 120) : null;
+    // Cartão trocado pelo link de renovação: o Checkout cancela a assinatura
+    // antiga da Asaas depois que a nova é paga, e o `cancelada` da antiga pode
+    // chegar ANTES do `criada` da nova — quando chega, ela ainda é a "de agora"
+    // e a renovação fica marcada como cancelada. Dinheiro entrando por OUTRA
+    // assinatura da Asaas é a prova de que a cobrança continua: a marca sai,
+    // para a loja não sumir da vitrine com o cartão novo sendo cobrado.
+    const retomada = Boolean(
+      a.renovacao_cancelada_em && assinaturaPaga && a.checkout_assinatura && assinaturaPaga !== a.checkout_assinatura,
+    );
     await db.query(
       `UPDATE assinaturas_loja SET pago_ate = $2, fim = $3, cobranca_falhou_em = NULL,
               checkout_assinatura = COALESCE($4, checkout_assinatura),
-              checkout_documento = COALESCE(checkout_documento, $5)
+              checkout_documento = COALESCE(checkout_documento, $5),
+              renovacao_cancelada_em = CASE WHEN $6 THEN NULL ELSE renovacao_cancelada_em END
         WHERE id = $1`,
-      [
-        a.id,
-        pagoAte,
-        fimFinal,
-        assinaturaAsaas ? String(assinaturaAsaas).slice(0, 120) : null,
-        doc.length === 11 || doc.length === 14 ? doc : null,
-      ],
+      [a.id, pagoAte, fimFinal, assinaturaPaga, doc.length === 11 || doc.length === 14 ? doc : null, retomada],
     );
+    if (retomada) {
+      await repo().registrarEvento(
+        db,
+        a.loja_id,
+        'renovacao_retomada',
+        { assinatura_id: a.id, motivo: 'cartão trocado: a assinatura nova da Asaas foi paga', charge_id: chargeId },
+        autorCheckout,
+      );
+    }
     await repo().registrarEvento(
       db,
       a.loja_id,
@@ -463,7 +489,10 @@ async function processarWebhook(payload) {
 // pago"): de hora em hora, junto da retenção, as assinaturas de loja em que
 // um pagamento pode ter acontecido sem o aviso chegar:
 //   · checkout aberto nos últimos 3 dias e nada pago ainda;
-//   · renovação do mês: o último dia pago é ontem, hoje ou está na tolerância.
+//   · renovação do mês: o último dia pago é ontem, hoje ou está na tolerância;
+//   · renovação marcada cancelada nos últimos 3 dias — se foi o `cancelada`
+//     da assinatura antiga numa troca de cartão e o aviso da nova se perdeu,
+//     a consulta acha o ciclo da nova e `creditarCiclo` desfaz a marca.
 // No máximo 30 por volta, em ordem aleatória (com mais de 30 elegíveis, uma
 // ordem fixa conferiria sempre as mesmas e deixaria as outras de fora). Erro
 // numa não para as outras.
@@ -476,7 +505,8 @@ async function conciliar(agora = new Date()) {
         AND ((s.pago_ate IS NULL AND EXISTS (SELECT 1 FROM lojas_eventos e WHERE e.loja_id = s.loja_id
                 AND e.acao = 'checkout_iniciado' AND e.ocorrido_em > now() - interval '3 days'))
           OR (s.checkout_assinatura IS NOT NULL AND s.renovacao_cancelada_em IS NULL
-              AND s.pago_ate BETWEEN $1::date - 1 - s.dias_tolerancia AND $1::date + 1))
+              AND s.pago_ate BETWEEN $1::date - 1 - s.dias_tolerancia AND $1::date + 1)
+          OR (s.checkout_assinatura IS NOT NULL AND s.renovacao_cancelada_em > now() - interval '3 days'))
       ORDER BY random() LIMIT 30`,
     [hoje],
   );

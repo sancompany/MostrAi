@@ -1,6 +1,16 @@
 # Current Handoff
 
 ## Updated
+2026-12-03 (tarde) — **PR #174 em produção** (squash `9db62f0`, migrations
+128/129 aplicadas às 12:38, RLS nas 11 tabelas, Core intacta). Revisão do
+Codex no #174 tratada em branch própria
+(`claude/beautiful-faraday-cjq1nt-marketplace-revisao`): (1) troca de cartão
+com o `cancelada` da antiga antes do `criada` da nova — `creditarCiclo`
+desfaz a renovação cancelada quando o ciclo vem de OUTRA assinatura da Asaas,
+e a conciliação reconfere as marcadas nos últimos 3 dias; (2) CNPJ
+alfanumérico não vai ao cartão (o Checkout só usa dígitos) — 409 com o
+motivo. Não desfazer sem contexto.
+
 2026-12-03 — **Marketplace: consolidação final** (pedido do dono, "PROMPT
 MESTRE"), mesma branch/PR #174, junto da Etapa 1. Migration 129 (aditiva, só
 Marketplace, RLS nas 11 tabelas). Modelo comercial único: 3 planos mensais

@@ -402,6 +402,18 @@ Cada mudança fica em `lojas_eventos` (`loja_aprovada`,
   valor do A e fica o evento `pagamento_valor_divergente` para o Admin
   conferir. Contrato antigo (mensal de 1 mês, sem `checkout_id`) ganha o id
   na primeira vez que a dona clica em "Assinar".
+- **CNPJ alfanumérico no cartão** (revisão do PR #174, 03/12/2026). O
+  cadastro aceita o CNPJ com letras (IN RFB 2.229/2024), mas o San Checkout
+  só trabalha com o documento em dígitos (a pop-up dele e o token de
+  renovação tiram as letras). Até o Checkout aceitar, a loja com letra no
+  documento não assina no cartão: "Assinar" e "trocar cartão" respondem 409
+  com o motivo, e `GET /plano` não responde. Resolver no Checkout e tirar a
+  trava de `src/lojas/checkout.js` (`documentoComLetra`).
+- **Troca de cartão fora de ordem** (revisão do PR #174). Se o `cancelada`
+  da assinatura antiga chega antes do `criada` da nova, a renovação fica
+  marcada cancelada por um instante; o ciclo pago pela assinatura nova
+  desfaz a marca (`renovacao_retomada`), e a conciliação reconfere por 3
+  dias caso o aviso da nova se perca.
 - **Avaliação.** Não exige conta nem prova de contratação: o filtro é a
   moderação do Admin e o limitador por IP.
 - **Volta do login** (resolvido em 03/12/2026). O login e o cadastro voltam

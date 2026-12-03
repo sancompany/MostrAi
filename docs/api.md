@@ -448,14 +448,21 @@ caminho de sempre. `GET /plano/loja-…` → `{planoId, nome: "Plano X ·
 Marketplace Mostraí", descricao, valor (o do contrato), ciclo: "MONTHLY",
 pagador: {nome (razão social ou nome), email (da conta), documento,
 telefone}}`; 404 com o Marketplace desligado, assinatura não ativa,
-renovação cancelada, loja anonimizada ou fora de `ativa`/
+renovação cancelada, loja anonimizada, documento da loja com letra (CNPJ
+alfanumérico — o Checkout só trabalha com dígitos; `assinatura/checkout` e
+`assinatura/cartao` respondem 409 com o motivo) ou fora de `ativa`/
 `aguardando_pagamento`. Webhook: `criada`/`cobranca_confirmada` credita um
-mês por `chargeId` (sem `chargeId`, consulta o Checkout); `cobranca_falhou`
+mês por `chargeId` (sem `chargeId`, consulta o Checkout) — e, se o ciclo veio
+de OUTRA assinatura da Asaas (troca de cartão cujo `cancelada` da antiga
+chegou antes), desfaz a renovação cancelada (evento `renovacao_retomada`);
+`cobranca_falhou`
 marca a recusa e manda o e-mail com o link de troca de cartão; `cancelada`
 (paga) para a renovação com `fim = pago_ate`, (sem pagamento) só registra a
 desistência; `cobranca_estornada` total e `cobranca_contestada` desfazem o
 ciclo; documento diferente do confirmado não credita; evento desconhecido
-só vai ao histórico. Conciliação de hora em hora (`consultarAssinatura`).
+só vai ao histórico. Conciliação de hora em hora (`consultarAssinatura`),
+que também reconfere a renovação cancelada nos últimos 3 dias (troca de
+cartão com o aviso da assinatura nova perdido).
 
 Imagens (logo da loja, foto do espaço) só entram por upload multipart
 (campo `arquivo`, até 5 MB → 413): tipo conferido pelos bytes (JPG, PNG,
