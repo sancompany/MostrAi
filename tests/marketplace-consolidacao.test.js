@@ -365,6 +365,90 @@ test('cancelamento: pop-up fechado sem pagar não encerra nada; cancelada depois
   assert.strictEqual(await checkout.respostaPlano(a.checkout_id), null);
 });
 
+// Revisão do PR #174: na troca de cartão (link `renovar`), o Checkout cancela
+// a assinatura antiga da Asaas depois que a nova é paga — e o `cancelada` da
+// antiga pode chegar antes do `criada` da nova.
+test('troca de cartão fora de ordem: o pagamento da assinatura nova desfaz a renovação cancelada', async () => {
+  const { lojaId, slug, assinatura: a } = await lojaEmTeste('start');
+  await publicar(lojaId, ESPACO(`troca-${sufixo()}`));
+  await aviso(a, 'criada', { chargeId: `ch_${sufixo()}`, assinaturaId: 'sub_velha', valor: 29 });
+  // O `cancelada` da antiga chega primeiro: ainda é a "de agora", marca.
+  const cancelou = await aviso(a, 'cancelada', { assinaturaId: 'sub_velha' });
+  assert.strictEqual(cancelou.aplicado, 'cancelada');
+  assert.ok((await lerAssinatura(a.id)).renovacao_cancelada_em);
+  assert.strictEqual(await checkout.respostaPlano(a.checkout_id), null);
+
+  // O `criada` da nova: dinheiro por OUTRA assinatura da Asaas — a marca sai.
+  await aviso(a, 'criada', { chargeId: `ch_${sufixo()}`, assinaturaId: 'sub_nova', valor: 29 });
+  const atual = await lerAssinatura(a.id);
+  assert.strictEqual(atual.renovacao_cancelada_em, null);
+  assert.strictEqual(atual.checkout_assinatura, 'sub_nova');
+  assert.strictEqual(
+    diaTexto(atual.fim),
+    somarDias(diaTexto(atual.pago_ate), atual.dias_tolerancia),
+    'tolerância de volta',
+  );
+  assert.ok(await naVitrine(slug, new Date(`${somarDias(diaTexto(atual.pago_ate), 1)}T15:00:00Z`)));
+  assert.ok(await checkout.respostaPlano(a.checkout_id), 'o Checkout volta a poder cobrar');
+  const { rows } = await pool.query(
+    "SELECT count(*)::int AS n FROM lojas_eventos WHERE loja_id = $1 AND acao = 'renovacao_retomada'",
+    [lojaId],
+  );
+  assert.strictEqual(rows[0].n, 1);
+  // Um `cancelada` atrasado da antiga agora é só histórico.
+  const atrasado = await aviso(a, 'cancelada', { assinaturaId: 'sub_velha' });
+  assert.strictEqual(atrasado.ignorado, 'assinatura antiga');
+  assert.strictEqual((await lerAssinatura(a.id)).renovacao_cancelada_em, null);
+});
+
+test('renovação cancelada de verdade: ciclo da MESMA assinatura não desfaz a marca', async () => {
+  const { assinatura: a } = await lojaEmTeste('start');
+  await aviso(a, 'criada', { chargeId: `ch_${sufixo()}`, assinaturaId: 'sub_mesma', valor: 29 });
+  await aviso(a, 'cancelada', { assinaturaId: 'sub_mesma' });
+  // Uma cobrança que entrou antes do cancelamento e chegou depois.
+  await aviso(a, 'cobranca_confirmada', { chargeId: `ch_${sufixo()}`, assinaturaId: 'sub_mesma', valor: 29 });
+  assert.ok((await lerAssinatura(a.id)).renovacao_cancelada_em);
+  assert.strictEqual(await checkout.respostaPlano(a.checkout_id), null);
+});
+
+test('troca de cartão com o aviso da assinatura nova perdido: a conciliação acha o ciclo e desfaz a marca', async () => {
+  const { assinatura: a } = await lojaEmTeste('start');
+  await aviso(a, 'criada', { chargeId: `ch_${sufixo()}`, assinaturaId: 'sub_antiga_c', valor: 29 });
+  await aviso(a, 'cancelada', { assinaturaId: 'sub_antiga_c' });
+  const chargeId = `ch_${sufixo()}`;
+  await comDuble(
+    sanCheckout,
+    'consultarAssinatura',
+    async (planoId) =>
+      planoId === a.checkout_id
+        ? {
+            status: 'ativa',
+            assinaturaId: 'sub_nova_c',
+            documento: CNPJ_DIGITOS,
+            ultimaCobranca: { chargeId, status: 'confirmado', valorCobrado: 29, criadoEm: new Date().toISOString() },
+          }
+        : null,
+    () => checkout.conciliar(),
+  );
+  const atual = await lerAssinatura(a.id);
+  assert.strictEqual(atual.renovacao_cancelada_em, null);
+  assert.strictEqual(atual.checkout_assinatura, 'sub_nova_c');
+});
+
+test('CNPJ alfanumérico: o cartão é recusado antes (o Checkout só trabalha com dígitos)', async () => {
+  const { lojaId, assinatura: a } = await lojaEmTeste('start', { documento: '12.ABC.345/01DE-35' });
+  await assert.rejects(
+    checkout.iniciarAssinatura(lojaId, DONA),
+    (e) => e.status === 409 && /CNPJ com letras/.test(e.message),
+  );
+  assert.strictEqual(await checkout.respostaPlano(a.checkout_id), null, 'GET /plano não cobra com documento truncado');
+  const { rows } = await pool.query(
+    "SELECT count(*)::int AS n FROM lojas_eventos WHERE loja_id = $1 AND acao = 'checkout_iniciado'",
+    [lojaId],
+  );
+  assert.strictEqual(rows[0].n, 0);
+});
+
 test('cancelar renovação pela dona: cancela no Checkout ANTES de marcar; Checkout recusou = nada muda', async () => {
   const { lojaId, assinatura: a } = await lojaEmTeste('start');
   await aviso(a, 'criada', { chargeId: `ch_${sufixo()}`, assinaturaId: 'sub_dona', valor: 29 });
