@@ -33,14 +33,24 @@
     form.hidden = true;
     estado.innerHTML = `<div class="loja-situacao loja-situacao-pendente"><h2 class="u-m-0">Primeiro, a sua conta na Mostraí</h2>
       <p>A loja fica ligada a uma conta: é por ela que você recebe os pedidos de orçamento. Depois de entrar, volte aqui pelo botão <b>Criar loja</b> do menu.</p>
-      <div class="cta-row"><a class="btn primary" href="/anunciante/cadastro.html">Criar minha conta</a>
-      <a class="btn ghost" href="/anunciante/login.html">Já tenho conta: entrar</a></div></div>`;
+      <div class="cta-row"><a class="btn primary" href="/anunciante/cadastro.html?voltar=%2Fanunciante%2Fcriar-loja">Criar minha conta</a>
+      <a class="btn ghost" href="/anunciante/login.html?voltar=%2Fanunciante%2Fcriar-loja">Já tenho conta: entrar</a></div></div>`;
   }
 
-  function mostrar(c) {
+  // Conta única: o formulário já vem com o que a conta tem (nome, CPF/CNPJ,
+  // telefone, cidade/UF, e-mail). Só preenche campo vazio; a pessoa confere.
+  function preencher(sugestao) {
+    for (const [campo, valor] of Object.entries(sugestao || {})) {
+      const el = form.elements[campo];
+      if (el && !el.value && valor) el.value = valor;
+    }
+  }
+
+  function mostrar(c, sugestao) {
     if (!c) {
       estado.innerHTML = '';
       form.hidden = false;
+      preencher(sugestao);
       return;
     }
     form.hidden = true;
@@ -65,11 +75,32 @@
 
   async function carregar() {
     try {
-      mostrar((await api('/conta/loja/candidatura')).candidatura);
+      const r = await api('/conta/loja/candidatura');
+      mostrar(r.candidatura, r.sugestao);
     } catch (err) {
       estado.innerHTML = `<p class="form-msg err">${esc(err.message)}</p>`;
     }
   }
+
+  // Os planos de verdade (Start, Essencial, Pro), do banco: aparecem dentro
+  // da opção "Contrato mensal". Sem plano anual ativo, a opção Anual+ some
+  // (a aprovação não teria plano para escolher).
+  fetch(`${API_BASE_URL}/marketplace/api/planos`)
+    .then((r) => (r.ok ? r.json() : []))
+    .catch(() => [])
+    .then((planos) => {
+      const moeda = (v) => Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+      const mensais = planos.filter((p) => p.modalidade === 'mensal');
+      $('planosMensais').innerHTML = mensais.length
+        ? `<br>${mensais
+            .map(
+              (p) =>
+                `<b>${esc(p.nome)}</b> ${moeda(p.valor_mensal)}/mês · ${p.limite_espacos ? `até ${esc(p.limite_espacos)} pontos` : 'pontos ilimitados'}`,
+            )
+            .join('<br>')}`
+        : '';
+      $('opcaoAnual').hidden = !planos.some((p) => p.modalidade === 'anual');
+    });
 
   // Prévia do endereço, só para orientar (quem decide é o servidor e o Admin).
   const slugDe = (t) =>
@@ -93,6 +124,12 @@
     if (dados.uf) dados.uf = dados.uf.toUpperCase();
     if (!dados.nome || !dados.documento || !dados.telefone || !dados.cidade || !dados.uf || !dados.modalidade) {
       msg.textContent = 'Preencha nome fantasia, CNPJ ou CPF, WhatsApp, cidade, UF e escolha a modalidade.';
+      msg.className = 'form-msg err';
+      return;
+    }
+    // CNPJ (14 caracteres) pede a razão social; CPF, não.
+    if (String(dados.documento).replace(/[^0-9a-z]/gi, '').length === 14 && !dados.razao_social) {
+      msg.textContent = 'Com CNPJ, informe também a razão social.';
       msg.className = 'form-msg err';
       return;
     }

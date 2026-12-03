@@ -56,8 +56,7 @@ form.addEventListener('submit', async (e) => {
     const plano = params.get('plano');
     // `voltar`: só uma página deste site (caminho relativo .html, nunca
     // outro domínio nem "//"): sem redirecionamento aberto.
-    const voltar = params.get('voltar');
-    const destinoSeguro = voltar && /^\/(?!\/)[a-z0-9/_.-]*\.html$/i.test(voltar) ? voltar : null;
+    const destinoSeguro = window.destinoDeVolta(params.get('voltar'));
     window.location.href = plano
       ? `/anunciante/confirmar-plano.html?plano=${plano}`
       : destinoSeguro || '/anunciante/painel.html';
@@ -67,3 +66,11 @@ form.addEventListener('submit', async (e) => {
     botaoEntrar.disabled = false;
   }
 });
+
+// O "Criar conta" do cabeçalho leva junto o `?voltar=` (Marketplace: quem
+// clicou em "Criar loja" sem conta volta ao formulário da loja depois).
+(function levarVoltaProCadastro() {
+  const voltar = window.destinoDeVolta(new URLSearchParams(window.location.search).get('voltar'));
+  const criar = document.querySelector('header.site nav a[href="/anunciante/cadastro.html"]');
+  if (voltar && criar) criar.href = `/anunciante/cadastro.html?voltar=${encodeURIComponent(voltar)}`;
+})();

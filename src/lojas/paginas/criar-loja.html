@@ -30,7 +30,7 @@
           <div class="u-col"><label for="cDocumento">CNPJ ou CPF</label><input id="cDocumento" name="documento" inputmode="numeric" maxlength="18" required></div>
         </div>
         <div class="field-row">
-          <div class="u-col"><label for="cRazao">Razão social <span class="u-fw-400">*opcional</span></label><input id="cRazao" name="razao_social" maxlength="120"></div>
+          <div class="u-col"><label for="cRazao">Razão social <span class="u-fw-400">*obrigatória com CNPJ, opcional com CPF</span></label><input id="cRazao" name="razao_social" maxlength="120"></div>
           <div class="u-col"><label for="cTelefone">WhatsApp ou telefone</label><input id="cTelefone" name="telefone" type="tel" inputmode="tel" maxlength="20" required placeholder="(16) 99999-9999"></div>
         </div>
         <div class="field-row">
@@ -49,12 +49,13 @@
             <span><b>Por taxa</b> · sem mensalidade<br>
             <small>A Mostraí fica com um percentual de cada venda feita pela plataforma, definido na aprovação, e a tarifa do meio de pagamento de cada pedido é da loja (sem isenção). Enquanto a venda pela plataforma não estiver disponível, a vitrine capta pedidos de orçamento sem cobrança.</small></span>
           </label>
-          <label class="modalidade-opcao">
+          <label class="modalidade-opcao" id="opcaoMensal">
             <input type="radio" name="modalidade" value="mensal">
             <span><b>Contrato mensal</b><br>
-            <small>Valor fixo por mês, conforme o plano combinado na aprovação. A loja entra na vitrine depois da confirmação do pagamento.</small></span>
+            <small>Valor fixo por mês, conforme o plano combinado na aprovação. A loja entra na vitrine depois da confirmação do pagamento.</small>
+            <small class="planos-candidatura" id="planosMensais"></small></span>
           </label>
-          <label class="modalidade-opcao">
+          <label class="modalidade-opcao" id="opcaoAnual">
             <input type="radio" name="modalidade" value="anual">
             <span><b>Contrato Anual+</b> · 12 meses ou mais<br>
             <small>Valor mensal menor, com compromisso de 12 meses ou mais. A loja entra na vitrine depois da confirmação do pagamento.</small></span>

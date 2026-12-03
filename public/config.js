@@ -378,3 +378,15 @@ new MutationObserver(() => window.aplicarBarras(document)).observe(document.docu
   subtree: true,
 });
 document.addEventListener('DOMContentLoaded', () => window.aplicarBarras(document));
+
+// Destino de volta depois de entrar ou criar a conta (`?voltar=`): só uma
+// página deste site — caminho relativo `.html` (nunca outro domínio nem
+// "//"), ou uma das rotas SEM extensão da lista fechada abaixo. Sem
+// redirecionamento aberto. Marketplace (Etapa 1 de refinamento, 03/12/2026):
+// quem clica em "Criar loja" sem sessão volta direto ao formulário da loja.
+const VOLTAS_SEM_EXTENSAO = ['/anunciante/criar-loja', '/anunciante/minha-loja', '/anunciante/minha-loja/previa'];
+window.destinoDeVolta = function destinoDeVolta(voltar) {
+  if (!voltar) return null;
+  if (/^\/(?!\/)[a-z0-9/_.-]*\.html$/i.test(voltar)) return voltar;
+  return VOLTAS_SEM_EXTENSAO.includes(voltar) ? voltar : null;
+};

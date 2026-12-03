@@ -248,12 +248,53 @@
       <p class="u-dim u-fs-78">Pedidos com mais de 12 meses são apagados automaticamente (LGPD).</p>`;
   }
 
-  // ------------------------------------------------------------ perfil
-  // Curadoria do perfil (migration 127): na loja aprovada, nome, logo,
-  // telefone e e-mail passam pela revisão da Mostraí. O formulário mostra o
-  // que a dona pediu (senão salvar a descrição desfazia o pedido) e o aviso
-  // diz o que está em revisão — ou o motivo da recusa.
-  const ROTULOS_REVISAO = { nome: 'nome', logo_url: 'logo', telefone: 'telefone', email: 'e-mail' };
+  // ------------------------------------------------------------ configuração em 5 abas
+  // Etapa 1 de refinamento (migration 128): 01 Identidade, 02 Informações
+  // comerciais, 03 Conteúdo & galeria, 04 Personalização & SEO e 05 Publicação
+  // & plano. Cada aba salva só os próprios campos (PATCH /conta/loja).
+  // Curadoria do perfil (migration 127): na loja aprovada, nome, logo, banner,
+  // telefone, WhatsApp, e-mail e o endereço da página passam pela revisão da
+  // Mostraí. O formulário mostra o que a dona pediu (senão salvar outra aba
+  // desfazia o pedido) e o aviso diz o que está em revisão — ou o motivo.
+  const ROTULOS_REVISAO = {
+    nome: 'nome',
+    logo_url: 'logo',
+    banner_url: 'banner',
+    telefone: 'telefone',
+    whatsapp: 'WhatsApp',
+    email: 'e-mail',
+    slug: 'endereço da página',
+  };
+  const ABAS = ['identidade', 'comercial', 'conteudo', 'seo', 'publicacao'];
+  const MODALIDADE_TEXTO = { taxa: 'Por taxa', mensal: 'Contrato mensal', anual: 'Contrato Anual+' };
+
+  function abrirAba(nome, focar = false) {
+    const alvo = ABAS.includes(nome) ? nome : 'identidade';
+    for (const a of ABAS) {
+      const tab = $(`tab-${a}`);
+      const ativo = a === alvo;
+      tab.setAttribute('aria-selected', String(ativo));
+      tab.tabIndex = ativo ? 0 : -1;
+      $(`aba-${a}`).hidden = !ativo;
+    }
+    if (focar) $(`tab-${alvo}`).focus();
+    try {
+      history.replaceState(null, '', `#aba-${alvo}`);
+    } catch {}
+  }
+  document.querySelector('.loja-abas').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-aba]');
+    if (b) abrirAba(b.dataset.aba);
+  });
+  document.querySelector('.loja-abas').addEventListener('keydown', (ev) => {
+    if (!['ArrowRight', 'ArrowLeft'].includes(ev.key)) return;
+    const atual = ABAS.indexOf(document.activeElement?.dataset?.aba);
+    if (atual < 0) return;
+    ev.preventDefault();
+    abrirAba(ABAS[(atual + (ev.key === 'ArrowRight' ? 1 : ABAS.length - 1)) % ABAS.length], true);
+  });
+  abrirAba((window.location.hash || '').replace('#aba-', ''));
+
   function desenharRevisaoDoPerfil(l) {
     const aviso = $('avisoPerfilRevisao');
     const pendente = l.alteracao_pendente || null;
@@ -261,43 +302,126 @@
     if (pendente) {
       const campos = Object.keys(pendente).map((c) => ROTULOS_REVISAO[c] || c);
       aviso.className = 'loja-perfil-revisao loja-perfil-revisao-pendente';
-      aviso.innerHTML = `<b>Em revisão pela Mostraí:</b> ${esc(campos.join(', '))}. Enquanto isso, a vitrine mostra os dados aprovados.`;
+      aviso.innerHTML = `<b>Em revisão pela Mostraí:</b> ${esc(campos.join(', '))}. Enquanto isso, a vitrine mostra os dados aprovados. A pré-visualização já mostra o pedido.`;
     } else if (l.alteracao_motivo) {
       aviso.className = 'loja-perfil-revisao loja-perfil-revisao-recusada';
       aviso.innerHTML = `<b>A Mostraí não aprovou a última alteração do perfil.</b> Motivo: ${esc(l.alteracao_motivo)}`;
     } else if (curada) {
       aviso.className = 'loja-perfil-revisao';
       aviso.textContent =
-        'Nome, logo, telefone e e-mail passam por uma revisão rápida da Mostraí antes de aparecer na vitrine.';
+        'Nome, logo, banner, telefone, WhatsApp, e-mail e o endereço da página passam por uma revisão rápida da Mostraí antes de aparecer na vitrine.';
     }
     aviso.hidden = !(pendente || l.alteracao_motivo || curada);
   }
 
-  function desenharPerfil(l) {
-    const f = $('formLojaPerfil');
+  // Preenche um formulário com os valores da loja (o pedido em revisão por cima).
+  function preencherForm(form, l) {
     const pedido = l.alteracao_pendente || {};
-    const valor = (campo) => (campo in pedido ? pedido[campo] : l[campo]);
-    f.nome.value = valor('nome') || '';
-    f.descricao.value = l.descricao || '';
-    f.email.value = valor('email') || '';
-    f.telefone.value = valor('telefone') || '';
-    f.cidade.value = l.cidade || '';
-    f.uf.value = l.uf || '';
-    f.razao_social.value = l.razao_social || '';
-    f.documento.value = l.documento || '';
-    if (/^#[0-9a-fA-F]{6}$/.test(l.cor_primaria || '')) f.cor_primaria.value = l.cor_primaria;
+    for (const el of form.elements) {
+      if (!el.name) continue;
+      const v = el.name in pedido ? pedido[el.name] : l[el.name];
+      if (el.type === 'color') {
+        if (/^#[0-9a-fA-F]{6}$/.test(v || '')) el.value = v;
+      } else el.value = v === null || v === undefined ? '' : String(v);
+    }
+  }
+
+  function desenharUsoDoPlano(l) {
+    const p = l.plano || {};
+    const ativos = p.espacos_ativos ?? 0;
+    const temLimite = p.limite_espacos !== null && p.limite_espacos !== undefined;
+    const cheio = temLimite && ativos >= p.limite_espacos;
+    // "2/3 pontos ativos"; sem limite (Pro): "5 pontos ativos · ilimitado".
+    const uso = temLimite
+      ? `<b>${esc(ativos)}/${esc(p.limite_espacos)}</b> pontos ativos`
+      : `<b>${esc(ativos)}</b> ${ativos === 1 ? 'ponto ativo' : 'pontos ativos'} · ilimitado`;
+    $('usoPlano').innerHTML = `${uso}${p.plano_nome ? ` · plano ${esc(p.plano_nome)}` : ''}${
+      cheio ? ' — <span class="u-txt-erro">limite do plano atingido: arquive um espaço ou mude de plano</span>' : ''
+    }`;
+  }
+
+  function desenharGaleria(l) {
+    const fotos = Array.isArray(l.galeria_urls) ? l.galeria_urls : [];
+    $('galeriaPainel').innerHTML = fotos.length
+      ? fotos
+          .map(
+            (u) => `<figure><img src="${esc(u)}" alt="Foto da galeria" loading="lazy">
+              <button type="button" class="btn perigo-sutil mini" data-tirar-foto="${esc(u)}">Remover</button></figure>`,
+          )
+          .join('')
+      : '<p class="empty-state">Nenhuma foto ainda.</p>';
+    $('btnAddGaleria').hidden = fotos.length >= 8;
+  }
+
+  async function desenharPublicacao(l) {
+    const p = l.plano || {};
+    const SIT = {
+      na_vitrine: 'Na vitrine (pública)',
+      aguardando_pagamento: 'Aprovada — aguardando o pagamento',
+      rascunho: 'Em preparação',
+      suspensa: 'Suspensa pela Mostraí',
+      encerrada: 'Encerrada',
+    };
+    const plano = p.plano_nome
+      ? `${esc(p.plano_nome)}${p.selo ? ` · selo <b>${esc(p.selo)}</b>` : ''} · ${p.limite_espacos ? `até ${esc(p.limite_espacos)} ${p.limite_espacos === 1 ? 'ponto' : 'pontos'}` : 'pontos ilimitados'}`
+      : 'Sem plano contratado';
+    $('resumoPublicacao').innerHTML = `
+      <div><dt>Status da loja</dt><dd>${esc(SIT[l.situacao] || l.situacao)}</dd></div>
+      <div><dt>Visibilidade</dt><dd>${l.situacao === 'na_vitrine' ? `Pública em <a href="/loja/${encodeURIComponent(l.slug)}" target="_blank" rel="noopener">/loja/${esc(l.slug)}</a>` : 'Fora da vitrine — só você vê pela pré-visualização'}</dd></div>
+      <div><dt>Modalidade</dt><dd>${esc(MODALIDADE_TEXTO[l.modalidade] || '—')}</dd></div>
+      <div><dt>Plano</dt><dd>${plano}</dd></div>
+      <div><dt>Pontos ativos</dt><dd>${esc(p.espacos_ativos ?? 0)}${p.limite_espacos ? ` de ${esc(p.limite_espacos)}` : ''}</dd></div>`;
+    try {
+      const planos = await api('/marketplace/api/planos');
+      const moeda = (v) => Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+      $('planosDisponiveis').innerHTML = planos
+        .filter((x) => x.modalidade === 'mensal')
+        .map(
+          (x) => `<div class="loja-plano${x.id === p.plano_id ? ' loja-plano-atual' : ''}">
+            <b>${esc(x.nome)}</b> <span>${moeda(x.valor_mensal)}/mês</span>
+            <small>${x.limite_espacos ? `até ${esc(x.limite_espacos)} pontos` : 'pontos ilimitados'}${x.nivel_destaque >= 2 ? ` · selo ${x.nivel_destaque === 3 ? 'Pro' : 'Verificada'}` : ''} · destaque nível ${esc(x.nivel_destaque)}</small>
+            ${x.id === p.plano_id ? '<span class="badge badge-ok">seu plano</span>' : ''}
+          </div>`,
+        )
+        .join('');
+    } catch {
+      $('planosDisponiveis').innerHTML = '';
+    }
+  }
+
+  function desenharPerfil(l) {
+    for (const form of document.querySelectorAll('.form-loja')) preencherForm(form, l);
+    const pedido = l.alteracao_pendente || {};
     const livre = l.status === 'rascunho';
-    f.razao_social.disabled = !livre;
-    f.documento.disabled = !livre;
+    const fCad = document.querySelector('[data-aba-form="cadastro"]');
+    fCad.razao_social.disabled = !livre;
+    fCad.documento.disabled = !livre;
+    $('btnSalvarCadastro').hidden = !livre;
     $('avisoCadastro').textContent = livre
       ? 'Depois que a Mostraí ativar a loja, razão social e documento só mudam pela Mostraí.'
       : 'Conferidos pela Mostraí. Para mudar, fale com a gente.';
-    const logo = valor('logo_url');
+    const logo = 'logo_url' in pedido ? pedido.logo_url : l.logo_url;
     $('logoAtual').innerHTML = logo
       ? `<img src="${esc(logo)}" alt="${'logo_url' in pedido ? 'Logo enviado, em revisão' : 'Logo atual'}">`
       : `<span>${esc((l.nome || '?').trim().charAt(0).toUpperCase())}</span>`;
+    const banner = 'banner_url' in pedido ? pedido.banner_url : l.banner_url;
+    $('bannerAtual').innerHTML = banner
+      ? `<img src="${esc(banner)}" alt="${'banner_url' in pedido ? 'Banner enviado, em revisão' : 'Banner atual'}">`
+      : '<span>Sem banner</span>';
+    $('linkMapaLoja').innerHTML = V.linkDoMapa({ ...l, bairro: null });
     V.aplicarCor(l.cor_primaria);
     desenharRevisaoDoPerfil(l);
+    desenharUsoDoPlano(l);
+    desenharGaleria(l);
+    desenharPublicacao(l);
+    for (const el of document.querySelectorAll('[data-conta]')) contar(el);
+  }
+  function contar(rotulo) {
+    const campo = $(rotulo.dataset.conta);
+    rotulo.textContent = `${campo.value.length}/${campo.maxLength}`;
+  }
+  for (const el of document.querySelectorAll('[data-conta]')) {
+    $(el.dataset.conta).addEventListener('input', () => contar(el));
   }
 
   async function carregar() {
@@ -327,7 +451,7 @@
         : `<div class="loja-situacao loja-situacao-pendente"><h1>Esta conta não tem loja</h1>
           <p>O Marketplace é para empresas com espaços de publicidade. Quer mostrar os seus? <a href="/anunciante/criar-loja">Criar minha loja</a>.</p></div>`;
     for (const id of ['listaEspacos', 'listaContatos']) $(id).innerHTML = '';
-    $('formLojaPerfil').hidden = true;
+    $('secaoConfig').hidden = true;
     $('btnNovoEspaco').hidden = true;
   }
 
@@ -337,7 +461,11 @@
   function travarConfiguracao(status) {
     const travada = status === 'aguardando_pagamento' || status === 'encerrada';
     $('btnNovoEspaco').hidden = travada;
-    for (const el of $('formLojaPerfil').querySelectorAll('input, textarea, select, button')) el.disabled = travada;
+    for (const el of $('secaoConfig').querySelectorAll(
+      '.form-loja input, .form-loja textarea, .form-loja select, .form-loja button, [data-escolher], [data-tirar-foto]',
+    )) {
+      if (travada) el.disabled = true;
+    }
     $('avisoTrava').hidden = !travada;
     $('avisoTrava').textContent =
       status === 'aguardando_pagamento'
@@ -643,55 +771,50 @@
   const alertar = (texto) => mensagemDoPainel(texto, 'err');
   const informar = (texto) => mensagemDoPainel(texto, 'ok');
 
-  // ------------------------------------------------------------ perfil: salvar e logo
-  $('formLojaPerfil').addEventListener('submit', async (ev) => {
-    ev.preventDefault();
-    const f = ev.currentTarget;
-    const msg = $('msgLojaPerfil');
-    const dados = {
-      nome: f.nome.value,
-      descricao: f.descricao.value,
-      email: f.email.value || null,
-      telefone: f.telefone.value || null,
-      cidade: f.cidade.value || null,
-      uf: f.uf.value || null,
-      cor_primaria: f.cor_primaria.value,
-    };
-    if (!f.documento.disabled) {
-      dados.razao_social = f.razao_social.value || null;
-      dados.documento = f.documento.value || null;
-    }
-    msg.textContent = 'Salvando...';
-    msg.className = 'form-msg';
-    try {
-      const r = await api('/conta/loja', { method: 'PATCH', body: JSON.stringify(dados) });
-      msg.textContent = r?.alteracao_pendente
-        ? 'Perfil salvo. Nome, logo e contato vão para a revisão da Mostraí antes de aparecer na vitrine.'
-        : 'Perfil salvo.';
-      msg.className = 'form-msg ok';
-      await carregar();
-    } catch (err) {
-      msg.textContent = err.message;
-      msg.className = 'form-msg err';
-    }
-  });
+  // ------------------------------------------------------------ abas: salvar e imagens
+  // Cada aba envia só os próprios campos. Vazio vira null (apaga o campo).
+  for (const form of document.querySelectorAll('.form-loja')) {
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const msg = form.querySelector('[data-msg]');
+      const dados = {};
+      for (const el of form.elements) {
+        if (!el.name || el.disabled) continue;
+        const v = el.value.trim();
+        dados[el.name] = v === '' ? (el.name === 'descricao' ? '' : null) : v;
+      }
+      if (dados.uf) dados.uf = dados.uf.toUpperCase();
+      if (!Object.keys(dados).length) return;
+      msg.textContent = 'Salvando...';
+      msg.className = 'form-msg';
+      try {
+        const r = await api('/conta/loja', { method: 'PATCH', body: JSON.stringify(dados) });
+        const emRevisao = Object.keys(r?.alteracao_pendente || {}).some((c) => c in dados);
+        msg.textContent = emRevisao
+          ? 'Salvo. O que identifica a loja (nome, contato ou endereço da página) vai para a revisão da Mostraí antes de aparecer na vitrine.'
+          : 'Salvo.';
+        msg.className = 'form-msg ok';
+        await carregar();
+      } catch (err) {
+        msg.textContent = err.message;
+        msg.className = 'form-msg err';
+      }
+    });
+  }
   document.addEventListener('click', (ev) => {
     const g = ev.target.closest('[data-escolher]');
     if (g) $(g.dataset.escolher)?.click();
   });
-  $('arqLogo').addEventListener('change', async (ev) => {
+  async function enviarImagem(ev, caminho, msg, textos) {
     const arquivo = ev.target.files[0];
     if (!arquivo) return;
     const corpo = new FormData();
     corpo.append('arquivo', arquivo);
-    const msg = $('msgLojaPerfil');
-    msg.textContent = 'Enviando o logo...';
+    msg.textContent = 'Enviando a imagem...';
     msg.className = 'form-msg';
     try {
-      const r = await api('/conta/loja/logo', { method: 'POST', body: corpo });
-      msg.textContent = r?.em_revisao
-        ? 'Logo enviado para a revisão da Mostraí — a vitrine mostra o logo atual até a aprovação.'
-        : 'Logo atualizado.';
+      const r = await api(caminho, { method: 'POST', body: corpo });
+      msg.textContent = r?.em_revisao ? textos.revisao : textos.ok;
       msg.className = 'form-msg ok';
       await carregar();
     } catch (err) {
@@ -699,6 +822,37 @@
       msg.className = 'form-msg err';
     } finally {
       ev.target.value = '';
+    }
+  }
+  const msgIdentidade = () => document.querySelector('[data-aba-form="identidade"] [data-msg]');
+  $('arqLogo').addEventListener('change', (ev) =>
+    enviarImagem(ev, '/conta/loja/logo', msgIdentidade(), {
+      ok: 'Logo atualizado.',
+      revisao: 'Logo enviado para a revisão da Mostraí — a vitrine mostra o logo atual até a aprovação.',
+    }),
+  );
+  $('arqBanner').addEventListener('change', (ev) =>
+    enviarImagem(ev, '/conta/loja/banner', msgIdentidade(), {
+      ok: 'Banner atualizado.',
+      revisao: 'Banner enviado para a revisão da Mostraí — a vitrine mostra o banner atual até a aprovação.',
+    }),
+  );
+  $('arqGaleria').addEventListener('change', (ev) =>
+    enviarImagem(ev, '/conta/loja/galeria', $('msgGaleria'), { ok: 'Foto adicionada à galeria.', revisao: '' }),
+  );
+  $('galeriaPainel').addEventListener('click', async (ev) => {
+    const b = ev.target.closest('[data-tirar-foto]');
+    if (!b || b.disabled) return;
+    b.disabled = true;
+    try {
+      await api('/conta/loja/galeria', { method: 'DELETE', body: JSON.stringify({ url: b.dataset.tirarFoto }) });
+      $('msgGaleria').textContent = 'Foto removida.';
+      $('msgGaleria').className = 'form-msg ok';
+      await carregar();
+    } catch (err) {
+      b.disabled = false;
+      $('msgGaleria').textContent = err.message;
+      $('msgGaleria').className = 'form-msg err';
     }
   });
 

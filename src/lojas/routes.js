@@ -146,6 +146,14 @@ router.post('/admin/lojas/:id/condicoes', async (req, res) =>
 router.post('/admin/lojas/:id/logo', receberImagem, async (req, res) =>
   res.json(await repo.gravarImagem('logo', { lojaId: id(req.params.id) }, req.file.buffer)),
 );
+// Banner (capa) e galeria pelo Admin: direto, sem a fila de revisão. A
+// galeria da dona vai direto para a página; o Admin modera tirando a foto.
+router.post('/admin/lojas/:id/banner', receberImagem, async (req, res) =>
+  res.json(await repo.gravarImagem('banner', { lojaId: id(req.params.id) }, req.file.buffer)),
+);
+router.delete('/admin/lojas/:id/galeria', async (req, res) =>
+  res.json(await repo.removerDaGaleria(id(req.params.id), req.body?.url, autor(req))),
+);
 router.post('/admin/lojas/:id/assinaturas', async (req, res) =>
   res.status(201).json(await repo.criarAssinatura(id(req.params.id), req.body || {}, autor(req))),
 );
@@ -205,9 +213,12 @@ const dona = [exigirDonaDaLoja, exigirConfiguravel];
 // Candidatura pela própria conta ("Criar minha loja"). Sem o papel ainda.
 const exigirConta = (req, res, next) =>
   req.session?.anuncianteId ? next() : res.status(401).json({ erro: 'não autenticado' });
-router.get('/conta/loja/candidatura', exigirConta, async (req, res) =>
-  res.json({ candidatura: await repo.candidaturaDaConta(req.session.anuncianteId) }),
-);
+// Conta única: sem candidatura ainda, a resposta traz a `sugestao` (o que a
+// conta já tem) para o formulário vir preenchido.
+router.get('/conta/loja/candidatura', exigirConta, async (req, res) => {
+  const candidatura = await repo.candidaturaDaConta(req.session.anuncianteId);
+  res.json({ candidatura, sugestao: candidatura ? null : await repo.sugestaoDaConta(req.session.anuncianteId) });
+});
 router.post('/conta/loja/candidatura', exigirConta, limiteTentativas, async (req, res) => {
   const loja = await repo.candidatarLoja(req.session.anuncianteId, req.body || {});
   res.status(201).json({ id: loja.id, slug: loja.slug, status: loja.status });
@@ -217,6 +228,29 @@ router.get('/conta/loja', exigirDonaDaLoja, async (req, res) => res.json(await r
 router.patch('/conta/loja', dona, async (req, res) =>
   res.json(await repo.atualizarLoja(req.lojaId, req.body || {}, autorDaConta(req), { soVitrine: true })),
 );
+// Banner (capa horizontal, aba 01): como a logo — loja aprovada manda para a
+// revisão. Galeria (aba 03): até 8 fotos, sem revisão prévia.
+router.post('/conta/loja/banner', dona, receberImagem, async (req, res) =>
+  res.json(
+    await repo.gravarImagem('banner', { lojaId: req.lojaId, autor: autorDaConta(req) }, req.file.buffer, {
+      daDona: true,
+    }),
+  ),
+);
+router.post('/conta/loja/galeria', dona, receberImagem, async (req, res) =>
+  res
+    .status(201)
+    .json(await repo.gravarImagem('galeria', { lojaId: req.lojaId, autor: autorDaConta(req) }, req.file.buffer)),
+);
+router.delete('/conta/loja/galeria', dona, async (req, res) =>
+  res.json(await repo.removerDaGaleria(req.lojaId, req.body?.url, autorDaConta(req))),
+);
+// Pré-visualização (aba 05): a página pública como fica, com o que está em
+// revisão — mesmo antes do pagamento (ler é livre; o gate só trava configurar).
+router.get('/conta/loja/previa', exigirDonaDaLoja, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json(await repo.previaDaDona(req.lojaId));
+});
 router.post('/conta/loja/logo', dona, receberImagem, async (req, res) =>
   res.json(
     await repo.gravarImagem('logo', { lojaId: req.lojaId, autor: autorDaConta(req) }, req.file.buffer, {
@@ -275,6 +309,11 @@ router.get('/marketplace/api/espacos', async (req, res) => {
       ordem: q.ordem || null,
     }),
   );
+});
+// Os planos de loja ativos (Start, Essencial, Pro…): candidatura e painel.
+router.get('/marketplace/api/planos', async (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json(await repo.listarPlanosPublicos());
 });
 router.get('/marketplace/api/filtros', async (_req, res) => {
   res.set('Cache-Control', 'no-store');
@@ -362,18 +401,39 @@ const ogImagem = (candidatas, alt) => {
 
 router.get('/marketplace', (_req, res) => enviarHtml(res, lerPagina('marketplace')));
 router.get('/anunciante/minha-loja', (_req, res) => enviarHtml(res, lerPagina('minha-loja')));
+// A página da loja em modo pré-visualização (só a dona: os dados vêm de
+// GET /conta/loja/previa, que exige a sessão dela). Nunca indexada.
+router.get('/anunciante/minha-loja/previa', (_req, res) => {
+  const html = lerPagina('loja')
+    .replaceAll('{{TITULO}}', 'Pré-visualização da loja')
+    .replaceAll('{{NOME}}', 'Pré-visualização da loja')
+    .replaceAll('{{DESCRICAO}}', 'Pré-visualização da página pública da loja.')
+    .replaceAll('{{SLUG}}', '')
+    .replace('{{PREVIA}}', ' data-previa="1"')
+    .replace('{{ROBOTS}}', '<meta name="robots" content="noindex, nofollow">')
+    .replace('{{OG_IMAGEM}}', '');
+  enviarHtml(res, html);
+});
 router.get('/anunciante/criar-loja', (_req, res) => enviarHtml(res, lerPagina('criar-loja')));
 router.get('/loja/:slug', async (req, res, next) => {
   const loja = await repo.lojaPublica(req.params.slug);
   if (!loja) return next();
-  const titulo = `${loja.nome}${loja.cidade ? ` — ${loja.cidade}${loja.uf ? `/${loja.uf}` : ''}` : ''}`;
+  // SEO da aba 04 (migration 128): título e descrição escolhidos pela loja
+  // valem para <title>, description e og:*; sem eles, os de sempre.
+  const titulo =
+    loja.seo_titulo || `${loja.nome}${loja.cidade ? ` — ${loja.cidade}${loja.uf ? `/${loja.uf}` : ''}` : ''}`;
   const descricao =
-    (loja.descricao || '').slice(0, 160) || `Espaços de publicidade de ${loja.nome} no Marketplace da Mostraí.`;
-  const imagem = ogImagem([...loja.espacos.map((e) => e.foto_url), loja.logo_url], loja.nome);
+    loja.seo_descricao ||
+    (loja.descricao || '').slice(0, 160) ||
+    `Espaços de publicidade de ${loja.nome} no Marketplace da Mostraí.`;
+  const imagem = ogImagem([loja.banner_url, ...loja.espacos.map((e) => e.foto_url), loja.logo_url], loja.nome);
   const html = lerPagina('loja')
     .replaceAll('{{TITULO}}', () => escHtml(titulo))
+    .replaceAll('{{NOME}}', () => escHtml(loja.nome))
     .replaceAll('{{DESCRICAO}}', () => escHtml(descricao))
     .replaceAll('{{SLUG}}', () => escHtml(loja.slug))
+    .replace('{{PREVIA}}', '')
+    .replace('{{ROBOTS}}', '')
     .replace('{{OG_IMAGEM}}', () => imagem);
   enviarHtml(res, html);
 });

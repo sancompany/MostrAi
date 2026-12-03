@@ -426,7 +426,20 @@
         })}
         <div class="lojas-botoes">${botoesStatus}<button type="button" class="btn ghost mini" data-editar>Editar cadastro</button>
           <button type="button" class="btn ghost mini" data-escolher-arquivo="arqLogoAdmin">Trocar logo</button>
-          <input type="file" id="arqLogoAdmin" accept="image/jpeg,image/png,image/webp" hidden></div>
+          <input type="file" id="arqLogoAdmin" accept="image/jpeg,image/png,image/webp" hidden>
+          <button type="button" class="btn ghost mini" data-escolher-arquivo="arqBannerAdmin">Trocar banner</button>
+          <input type="file" id="arqBannerAdmin" accept="image/jpeg,image/png,image/webp" hidden></div>
+        <p class="u-m-0"><b>Plano:</b> ${esc(l.plano?.plano_nome || 'sem plano')} · ${esc(l.plano?.espacos_ativos ?? 0)}${l.plano?.limite_espacos ? `/${esc(l.plano.limite_espacos)}` : ''} pontos ativos${l.plano?.limite_espacos ? '' : ' (ilimitado)'}${l.plano?.selo ? ` · selo ${esc(l.plano.selo)}` : ''}</p>
+        ${
+          (l.galeria_urls || []).length
+            ? `<h4 class="lojas-titulo">Galeria (${l.galeria_urls.length})</h4><div class="lojas-galeria">${l.galeria_urls
+                .map(
+                  (u) =>
+                    `<figure><img src="${esc(u)}" alt="Foto da galeria"><button type="button" class="btn-linha" data-tirar-foto="${esc(u)}">Remover</button></figure>`,
+                )
+                .join('')}</div>`
+            : ''
+        }
 
         <h4 class="lojas-titulo">Condições comerciais</h4>
         ${condicoes}
@@ -512,20 +525,40 @@
       }),
     );
 
-    el.querySelector('#arqLogoAdmin').addEventListener('change', async (ev) => {
-      const arquivo = ev.target.files[0];
-      if (!arquivo) return;
-      const corpo = new FormData();
-      corpo.append('arquivo', arquivo);
-      const r = await fetch(`${API_BASE_URL}/admin/lojas/${lojaId}/logo`, {
-        method: 'POST',
-        credentials: 'include',
-        body: corpo,
-      }).catch(() => null);
-      if (!r?.ok) return toast((await r?.json().catch(() => ({})))?.erro || 'Não foi possível enviar o logo.', 'err');
-      toast('Logo atualizado.');
-      recarregar();
-    });
+    for (const [inputId, alvo, nome] of [
+      ['arqLogoAdmin', 'logo', 'o logo'],
+      ['arqBannerAdmin', 'banner', 'o banner'],
+    ]) {
+      el.querySelector(`#${inputId}`).addEventListener('change', async (ev) => {
+        const arquivo = ev.target.files[0];
+        if (!arquivo) return;
+        const corpo = new FormData();
+        corpo.append('arquivo', arquivo);
+        const r = await fetch(`${API_BASE_URL}/admin/lojas/${lojaId}/${alvo}`, {
+          method: 'POST',
+          credentials: 'include',
+          body: corpo,
+        }).catch(() => null);
+        if (!r?.ok)
+          return toast((await r?.json().catch(() => ({})))?.erro || `Não foi possível enviar ${nome}.`, 'err');
+        toast('Imagem atualizada.');
+        recarregar();
+      });
+    }
+    // Moderação da galeria: a foto sai da página e do bucket.
+    el.querySelectorAll('[data-tirar-foto]').forEach((b) =>
+      b.addEventListener('click', async () => {
+        b.disabled = true;
+        try {
+          await enviar(`/admin/lojas/${lojaId}/galeria`, 'DELETE', { url: b.dataset.tirarFoto });
+          toast('Foto removida da galeria.');
+          recarregar();
+        } catch (err) {
+          b.disabled = false;
+          toast(err.message, 'err');
+        }
+      }),
+    );
 
     el.querySelectorAll('[data-nova-assinatura]').forEach((b) =>
       b.addEventListener('click', () => {
@@ -643,11 +676,12 @@
       </div>
       ${
         planos.length
-          ? `<div class="tabela-caixa"><div class="rolagem"><table><thead><tr><th>Plano</th><th>Modalidade</th><th>Prazo</th><th>Valor</th><th>Taxa sobre vendas</th><th>Tolerância</th><th>Ativo</th><th><span class="u-sr">Ação</span></th></tr></thead><tbody>${planos
+          ? `<div class="tabela-caixa"><div class="rolagem"><table><thead><tr><th>Plano</th><th>Modalidade</th><th>Prazo</th><th>Valor</th><th>Taxa sobre vendas</th><th>Tolerância</th><th>Pontos</th><th>Destaque</th><th>Ativo</th><th><span class="u-sr">Ação</span></th></tr></thead><tbody>${planos
               .map(
                 (p) => `<tr><td><b>${esc(p.nome)}</b><small class="cat-detalhe">${esc(p.id)}</small></td>
                   <td>${p.modalidade === 'anual' ? 'Anual+' : 'Mensal'}</td><td>${esc(p.prazo_meses)} meses</td>
                   <td>${fmt(p.valor_mensal)}/mês</td><td>${esc(p.taxa_percentual)}%</td><td>${esc(p.dias_tolerancia)} dias</td>
+                  <td>${p.limite_espacos ? `até ${esc(p.limite_espacos)}` : 'ilimitado'}</td><td>${esc(['', 'Start', 'Essencial (Verificada)', 'Pro'][p.nivel_destaque] || p.nivel_destaque)}</td>
                   <td>${p.ativo ? 'Sim' : '<span class="u-dim">Não</span>'}</td>
                   <td class="u-ta-r"><button type="button" class="btn-linha" data-plano="${esc(p.id)}">Editar</button></td></tr>`,
               )
@@ -671,10 +705,24 @@
           </div>
           <div class="campos">
             ${campo('plTol', 'Tolerância após o último dia pago (dias)', 'name="dias_tolerancia" inputmode="numeric"', p?.dias_tolerancia ?? 5)}
+            ${campo('plLimite', 'Limite de pontos ativos (vazio = ilimitado)', 'name="limite_espacos" inputmode="numeric"', p?.limite_espacos ?? '')}
+          </div>
+          <div class="campos">
+            <div><label for="plDestaque">Destaque na vitrine</label><select id="plDestaque" name="nivel_destaque">${[
+              [1, 'Nível 1 — Start'],
+              [2, 'Nível 2 — Essencial (selo Verificada)'],
+              [3, 'Nível 3 — Pro (selo Pro)'],
+            ]
+              .map(
+                ([v, r]) =>
+                  `<option value="${v}"${Number(p?.nivel_destaque ?? 1) === v ? ' selected' : ''}>${r}</option>`,
+              )
+              .join('')}</select></div>
             <div><label for="plAtivo">Disponível para novos contratos</label><select id="plAtivo" name="ativo"><option value="true"${p?.ativo !== false ? ' selected' : ''}>Sim</option><option value="false"${p?.ativo === false ? ' selected' : ''}>Não</option></select></div>
           </div>`,
         aoEnviar: async (dados) => {
           dados.ativo = dados.ativo !== 'false';
+          if (dados.limite_espacos === '') dados.limite_espacos = null;
           for (const k of ['valor_mensal', 'taxa_percentual'])
             if (dados[k]) dados[k] = String(dados[k]).replace(',', '.');
           if (p) await enviar(`/admin/lojas/planos/${encodeURIComponent(p.id)}`, 'PATCH', dados);
@@ -800,6 +848,9 @@
     telefone: 'Telefone público',
     email: 'E-mail público',
     logo_url: 'Logo',
+    banner_url: 'Banner (capa)',
+    whatsapp: 'WhatsApp público',
+    slug: 'Endereço da página (/loja/…)',
   };
   window.renderLojasPerfisPendentes = async function renderLojasPerfisPendentes(el) {
     const lista = await pegar('/admin/lojas/perfis/pendentes');
@@ -815,7 +866,7 @@
       return;
     }
     const valor = (campo, v, nome) => {
-      if (campo === 'logo_url') {
+      if (campo === 'logo_url' || campo === 'banner_url') {
         return v
           ? `<img class="lojas-perfil-logo" src="${esc(v)}" alt="Logo de ${esc(nome)}">`
           : '<span class="u-dim">sem logo</span>';

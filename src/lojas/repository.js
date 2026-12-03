@@ -202,6 +202,14 @@ function lerPlano(d, parcial = false) {
   if (!parcial || d.dias_tolerancia !== undefined) {
     p.dias_tolerancia = inteiro(d.dias_tolerancia, 'dias de tolerância', { min: 0, max: 30, padrao: 5 });
   }
+  // Etapa 1 de refinamento (migration 128): limite de espaços ativos (vazio =
+  // ilimitado) e nível de destaque na vitrine (1 Start, 2 Essencial, 3 Pro).
+  if (!parcial || d.limite_espacos !== undefined) {
+    p.limite_espacos = inteiro(d.limite_espacos, 'limite de espaços', { min: 1, max: 10000 });
+  }
+  if (!parcial || d.nivel_destaque !== undefined) {
+    p.nivel_destaque = inteiro(d.nivel_destaque, 'nível de destaque', { min: 1, max: 3, padrao: 1 });
+  }
   if (d.ativo !== undefined) p.ativo = Boolean(d.ativo);
   return p;
 }
@@ -212,9 +220,21 @@ async function criarPlano(dados) {
   if (p.modalidade === 'anual' && p.prazo_meses < 12) throw new ErroLoja('plano anual: 12 meses ou mais');
   try {
     const { rows } = await pool.query(
-      `INSERT INTO planos_loja (id, nome, modalidade, prazo_meses, valor_mensal, taxa_percentual, dias_tolerancia, ativo)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8, true)) RETURNING *`,
-      [id, p.nome, p.modalidade, p.prazo_meses, p.valor_mensal, p.taxa_percentual, p.dias_tolerancia, p.ativo ?? null],
+      `INSERT INTO planos_loja (id, nome, modalidade, prazo_meses, valor_mensal, taxa_percentual, dias_tolerancia, ativo,
+                               limite_espacos, nivel_destaque)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8, true), $9, $10) RETURNING *`,
+      [
+        id,
+        p.nome,
+        p.modalidade,
+        p.prazo_meses,
+        p.valor_mensal,
+        p.taxa_percentual,
+        p.dias_tolerancia,
+        p.ativo ?? null,
+        p.limite_espacos,
+        p.nivel_destaque,
+      ],
     );
     return rows[0];
   } catch (err) {
@@ -243,11 +263,54 @@ async function atualizarPlano(id, dados) {
 }
 
 async function listarPlanos() {
-  const { rows } = await pool.query('SELECT * FROM planos_loja ORDER BY ativo DESC, modalidade, prazo_meses, id');
+  const { rows } = await pool.query(
+    'SELECT * FROM planos_loja ORDER BY ativo DESC, modalidade, prazo_meses, nivel_destaque, valor_mensal, id',
+  );
   return rows;
 }
 
+// Os planos que a vitrine mostra (candidatura e painel): só os ativos, sem
+// nada interno (taxa, tolerância, datas).
+async function listarPlanosPublicos() {
+  const { rows } = await pool.query(
+    `SELECT id, nome, modalidade, prazo_meses, valor_mensal, limite_espacos, nivel_destaque
+       FROM planos_loja WHERE ativo ORDER BY modalidade, nivel_destaque, valor_mensal, id`,
+  );
+  return rows.map((p) => ({ ...p, valor_mensal: Number(p.valor_mensal) }));
+}
+
 // ------------------------------------------------------------------ lojas
+// Endereço público (rede social, site): só http(s); a rede social precisa
+// ser do domínio dela. `@usuario` vira o endereço do Instagram/TikTok. Nunca
+// `javascript:` nem outro esquema (o link vai para a página pública).
+function urlPublica(v, campo, { dominios = null, perfil = null } = {}) {
+  let t = texto(v, campo, { max: 300 });
+  if (!t) return null;
+  if (perfil && /^@[\w.]{1,60}$/.test(t)) t = perfil(t.slice(1));
+  let u;
+  try {
+    u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(t) ? t : `https://${t}`);
+  } catch {
+    throw new ErroLoja(`${campo}: endereço inválido`);
+  }
+  if (!['http:', 'https:'].includes(u.protocol)) throw new ErroLoja(`${campo}: endereço http(s) inválido`);
+  if (dominios) {
+    const host = u.hostname.toLowerCase();
+    if (!dominios.some((d) => host === d || host.endsWith(`.${d}`))) {
+      throw new ErroLoja(`${campo}: use um endereço do ${dominios[0]}`);
+    }
+  }
+  const final = u.toString();
+  if (final.length > 300) throw new ErroLoja(`${campo}: endereço longo demais`);
+  return final;
+}
+
+function cor(v, campo = 'cor') {
+  const c = texto(v, campo, { max: 7 });
+  if (c && !/^#[0-9a-fA-F]{6}$/.test(c)) throw new ErroLoja(`${campo}: #RRGGBB`);
+  return c;
+}
+
 function lerLoja(d, parcial = false) {
   const l = {};
   const campo = (nome, fn) => {
@@ -261,12 +324,36 @@ function lerLoja(d, parcial = false) {
   campo('cidade', (v) => texto(v, 'cidade', { max: 80 }));
   campo('uf', (v) => uf(v));
   campo('descricao', (v) => texto(v, 'descrição', { max: 2000 }) || '');
-  campo('cor_primaria', (v) => {
-    const c = texto(v, 'cor', { max: 7 });
-    if (c && !/^#[0-9a-fA-F]{6}$/.test(c)) throw new ErroLoja('cor: #RRGGBB');
-    return c;
-  });
-  // Logo e foto NÃO entram por aqui: só pelo upload (gravarImagem), que
+  campo('cor_primaria', (v) => cor(v));
+  // Vitrine institucional (migration 128, as abas do painel).
+  campo('whatsapp', telefone);
+  campo('categoria', (v) => texto(v, 'categoria', { max: 60 }));
+  campo('subcategoria', (v) => texto(v, 'subcategoria', { max: 60 }));
+  campo('horario_funcionamento', (v) => texto(v, 'horário de funcionamento', { max: 300 }));
+  campo('horarios_especiais', (v) => texto(v, 'horários especiais', { max: 500 }));
+  campo('instagram_url', (v) =>
+    urlPublica(v, 'Instagram', {
+      dominios: ['instagram.com'],
+      perfil: (u) => `https://www.instagram.com/${u}/`,
+    }),
+  );
+  campo('facebook_url', (v) => urlPublica(v, 'Facebook', { dominios: ['facebook.com', 'fb.com'] }));
+  campo('tiktok_url', (v) =>
+    urlPublica(v, 'TikTok', { dominios: ['tiktok.com'], perfil: (u) => `https://www.tiktok.com/@${u}` }),
+  );
+  campo('site_url', (v) => urlPublica(v, 'site'));
+  campo('cor_secundaria', (v) => cor(v, 'cor secundária'));
+  campo('seo_titulo', (v) => texto(v, 'título SEO', { max: 70 }));
+  campo('seo_descricao', (v) => texto(v, 'descrição SEO', { max: 160 }));
+  campo('endereco', (v) => texto(v, 'endereço', { max: 200 }));
+  campo('latitude', (v) => decimal(v, 'latitude', { min: -90, max: 90, casas: 6 }));
+  campo('longitude', (v) => decimal(v, 'longitude', { min: -180, max: 180, casas: 6 }));
+  if (d.latitude !== undefined || d.longitude !== undefined) {
+    if (((l.latitude ?? null) === null) !== ((l.longitude ?? null) === null)) {
+      throw new ErroLoja('informe latitude e longitude juntas');
+    }
+  }
+  // Logo, banner e galeria NÃO entram por aqui: só pelo upload (gravarImagem), que
   // confere o tipo e guarda no Storage da Mostraí — URL livre não.
   return l;
 }
@@ -281,6 +368,21 @@ const COLUNAS_LOJA = [
   'uf',
   'descricao',
   'cor_primaria',
+  'whatsapp',
+  'categoria',
+  'subcategoria',
+  'horario_funcionamento',
+  'horarios_especiais',
+  'instagram_url',
+  'facebook_url',
+  'tiktok_url',
+  'site_url',
+  'cor_secundaria',
+  'seo_titulo',
+  'seo_descricao',
+  'endereco',
+  'latitude',
+  'longitude',
 ];
 
 async function criarLoja(dados, autor) {
@@ -321,7 +423,11 @@ async function criarLoja(dados, autor) {
 // numa loja já aprovada, o que identifica a loja para quem compra — nome
 // fantasia, logo, telefone e e-mail públicos — muda só depois da revisão do
 // Admin. O resto (descrição, cidade, cor) a dona muda direto, como antes.
-const CAMPOS_PERFIL_CURADOS = ['nome', 'telefone', 'email'];
+// Etapa 1 de refinamento (migration 128): o WhatsApp público e o endereço da
+// loja (/loja/<slug>, link já divulgado) também passam pela revisão; o banner
+// sobe como a logo (gravarImagem).
+const CAMPOS_PERFIL_CURADOS = ['nome', 'telefone', 'email', 'whatsapp', 'slug'];
+const IMAGENS_CURADAS = ['logo_url', 'banner_url'];
 const STATUS_COM_CURADORIA = ['ativa', 'suspensa'];
 
 // Junta a alteração nova à que já estava na fila: o campo que voltou ao valor
@@ -352,6 +458,9 @@ async function gravarAlteracaoPendente(db, loja, pendente, autor) {
 
 async function atualizarLoja(id, dados, autor, { soVitrine = false } = {}) {
   const l = lerLoja(dados, true);
+  // Endereço da loja (aba 04): validado aqui; quem decide se vai direto ou
+  // para a revisão é a regra da curadoria abaixo.
+  if (dados.slug !== undefined && dados.slug !== null && dados.slug !== '') l.slug = slug(dados.slug);
   let paraRevisao = null;
   const r = await emTransacao(async (db) => {
     // A dona edita o perfil e o contato. Razão social e documento ela só
@@ -377,15 +486,25 @@ async function atualizarLoja(id, dados, autor, { soVitrine = false } = {}) {
         }
       }
     }
+    const novoSlug = l.slug ?? curados.slug;
+    if (novoSlug) {
+      const { rows: dono } = await db.query('SELECT 1 FROM lojas WHERE slug = $1 AND id <> $2', [novoSlug, id]);
+      if (dono[0]) throw new ErroLoja('esse endereço já é de outra loja', 409);
+    }
     const campos = Object.keys(l);
     if (!campos.length && !Object.keys(curados).length) throw new ErroLoja('nada para alterar');
     let loja = atual;
     if (campos.length) {
-      const { rows } = await db.query(
-        `UPDATE lojas SET ${campos.map((c, i) => `${c} = $${i + 2}`).join(', ')}, atualizado_em = now()
-          WHERE id = $1 RETURNING *`,
-        [id, ...campos.map((c) => l[c])],
-      );
+      const { rows } = await db
+        .query(
+          `UPDATE lojas SET ${campos.map((c, i) => `${c} = $${i + 2}`).join(', ')}, atualizado_em = now()
+            WHERE id = $1 RETURNING *`,
+          [id, ...campos.map((c) => l[c])],
+        )
+        .catch((err) => {
+          if (unicoViolado(err)) throw new ErroLoja('esse endereço já é de outra loja', 409);
+          throw err;
+        });
       if (!rows[0]) throw new ErroLoja('loja não encontrada', 404);
       loja = rows[0];
       await registrarEvento(db, id, soVitrine ? 'vitrine_editada' : 'cadastro_editado', { campos }, autor);
@@ -408,7 +527,7 @@ async function atualizarLoja(id, dados, autor, { soVitrine = false } = {}) {
 // está na vitrine e o que a dona pediu, lado a lado.
 async function perfisPendentes() {
   const { rows } = await pool.query(
-    `SELECT id, slug, nome, telefone, email, logo_url, status, alteracao_pendente, alteracao_enviada_em
+    `SELECT id, slug, nome, telefone, email, whatsapp, logo_url, banner_url, status, alteracao_pendente, alteracao_enviada_em
        FROM lojas WHERE alteracao_pendente IS NOT NULL AND anonimizada_em IS NULL
       ORDER BY alteracao_enviada_em, id LIMIT 300`,
   );
@@ -427,7 +546,7 @@ async function revisarPerfil(lojaId, { acao, motivo }, autor) {
     if (!atual) throw new ErroLoja('loja não encontrada', 404);
     if (!atual.alteracao_pendente) throw new ErroLoja('a loja não tem alteração de perfil para revisar', 409);
     const pedido = atual.alteracao_pendente;
-    const campos = Object.keys(pedido).filter((c) => [...CAMPOS_PERFIL_CURADOS, 'logo_url'].includes(c));
+    const campos = Object.keys(pedido).filter((c) => [...CAMPOS_PERFIL_CURADOS, ...IMAGENS_CURADAS].includes(c));
     if (acao === 'aprovar') {
       if (campos.length) {
         await db
@@ -436,13 +555,15 @@ async function revisarPerfil(lojaId, { acao, motivo }, autor) {
             ...campos.map((c) => pedido[c]),
           ])
           .catch((err) => {
+            if (unicoViolado(err))
+              throw new ErroLoja('o endereço pedido já é de outra loja — recuse com o motivo', 409);
             if (err.code === '23514') throw new ErroLoja('a alteração pedida não é válida');
             throw err;
           });
       }
-      if ('logo_url' in pedido && atual.logo_url) apagar.push(atual.logo_url);
-    } else if (pedido.logo_url) {
-      apagar.push(pedido.logo_url);
+      for (const img of IMAGENS_CURADAS) if (img in pedido && atual[img]) apagar.push(atual[img]);
+    } else {
+      for (const img of IMAGENS_CURADAS) if (pedido[img]) apagar.push(pedido[img]);
     }
     const { rows: nova } = await db.query(
       `UPDATE lojas SET alteracao_pendente = NULL, alteracao_enviada_em = NULL, alteracao_revisada_em = now(),
@@ -462,7 +583,7 @@ async function revisarPerfil(lojaId, { acao, motivo }, autor) {
   // O storage não participa da transação: apaga depois, e só o que é desta
   // loja e não está mais em uso.
   for (const url of apagar) {
-    if (url !== loja.logo_url) await removerImagemDaLoja(lojaId, url);
+    if (url !== loja.logo_url && url !== loja.banner_url) await removerImagemDaLoja(lojaId, url);
   }
   await avisos.avisarPerfilRevisado(loja);
   return loja;
@@ -524,6 +645,53 @@ async function contaDaLoja(loja, db = pool) {
   return rows[0] || null;
 }
 
+// ------------------------------------------------------------------ plano e limite de espaços
+// Etapa 1 de refinamento (migration 128). O que vale é o CONTRATO em curso
+// (a assinatura copiou limite e destaque do plano). Loja sem contrato — por
+// taxa, ou ainda sem plano — fica com o limite do Start e sem destaque
+// (decisão provisória, a confirmar com o dono; LIMITE_SEM_PLANO).
+const LIMITE_SEM_PLANO = 3;
+// Ajustável só em teste (como `outbox.config`): testes de curadoria e filtros
+// usam mais espaços numa loja por taxa.
+const config = { limiteSemPlano: LIMITE_SEM_PLANO };
+const SELO_DO_DESTAQUE = { 2: 'Verificada', 3: 'Pro' };
+
+async function planoDaLoja(lojaId, db = pool) {
+  const { rows } = await db.query(
+    `SELECT l.modalidade, s.plano_loja_id, s.limite_espacos, s.nivel_destaque, p.nome AS plano_nome,
+            (SELECT count(*)::int FROM lojas_espacos e WHERE e.loja_id = l.id AND e.status <> 'arquivado') AS ativos
+       FROM lojas l
+       LEFT JOIN assinaturas_loja s ON s.loja_id = l.id AND s.status = 'ativa'
+       LEFT JOIN planos_loja p ON p.id = s.plano_loja_id
+      WHERE l.id = $1`,
+    [lojaId],
+  );
+  const r = rows[0];
+  if (!r) return null;
+  const contrato = Boolean(r.plano_loja_id);
+  const nivel = contrato ? Number(r.nivel_destaque) : 0;
+  return {
+    plano_id: r.plano_loja_id ?? null,
+    plano_nome: contrato ? r.plano_nome : r.modalidade === 'taxa' ? 'Por taxa' : null,
+    limite_espacos: contrato ? (r.limite_espacos ?? null) : config.limiteSemPlano,
+    nivel_destaque: nivel,
+    selo: SELO_DO_DESTAQUE[nivel] ?? null,
+    espacos_ativos: r.ativos,
+  };
+}
+
+// Espaço "ativo" = qualquer um fora do arquivo (rascunho, em análise, com
+// ajuste, publicado ou pausado). Chamado com a linha da loja travada.
+async function conferirLimiteDeEspacos(db, lojaId) {
+  const p = await planoDaLoja(lojaId, db);
+  if (p && p.limite_espacos !== null && p.espacos_ativos >= p.limite_espacos) {
+    throw new ErroLoja(
+      `o plano ${p.plano_nome || 'atual'} permite até ${p.limite_espacos} espaços ativos — arquive um espaço ou mude de plano`,
+      409,
+    );
+  }
+}
+
 // A ficha da loja com a situação calculada (Admin e dona).
 async function ficha(lojaId, agora = new Date()) {
   const { rows } = await pool.query('SELECT * FROM lojas WHERE id = $1', [lojaId]);
@@ -546,6 +714,7 @@ async function ficha(lojaId, agora = new Date()) {
     assinatura,
     espacos: espacos.rows.map((e) => ({ ...e, formatos: formatos.get(e.id) || [] })),
     contatos: contatos.rows[0],
+    plano: await planoDaLoja(loja.id),
   };
 }
 
@@ -716,8 +885,8 @@ async function criarAssinatura(lojaId, { plano_loja_id: planoId, inicio }, autor
     const p = plano[0];
     const { rows } = await db.query(
       `INSERT INTO assinaturas_loja (loja_id, plano_loja_id, modalidade, prazo_meses, valor_mensal, taxa_percentual,
-                                     dias_tolerancia, inicio, fim, criado_por)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
+                                     dias_tolerancia, inicio, fim, criado_por, limite_espacos, nivel_destaque)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
       [
         lojaId,
         p.id,
@@ -729,6 +898,8 @@ async function criarAssinatura(lojaId, { plano_loja_id: planoId, inicio }, autor
         ini,
         fimDoContrato(ini, p.prazo_meses),
         String(autor?.operador || 'admin').slice(0, 200),
+        p.limite_espacos,
+        p.nivel_destaque,
       ],
     );
     await registrarEvento(
@@ -901,20 +1072,28 @@ async function criarEspaco(lojaId, dados, autor) {
   const enviar = dados.status === 'publicado' || dados.status === 'pendente_aprovacao';
   const status = enviar ? 'pendente_aprovacao' : 'rascunho';
   const colunas = Object.keys(e);
-  try {
-    const { rows } = await pool.query(
-      `INSERT INTO lojas_espacos (loja_id, slug, status, enviado_em, ${colunas.join(', ')})
-       VALUES ($1, $2, $3, ${enviar ? 'now()' : 'NULL'}, ${colunas.map((_, i) => `$${i + 4}`).join(', ')}) RETURNING *`,
-      [lojaId, s, status, ...colunas.map((c) => e[c])],
-    );
-    await registrarEvento(pool, lojaId, 'espaco_criado', { espaco_id: rows[0].id, slug: s, status }, autor);
-    if (enviar) await avisos.avisarEspacoNaFila(rows[0].id);
-    return rows[0];
-  } catch (err) {
-    if (unicoViolado(err)) throw new ErroLoja('a loja já tem um espaço com esse endereço', 409);
-    if (err.code === '23514') throw new ErroLoja('dados do espaço inválidos');
-    throw err;
-  }
+  const criado = await emTransacao(async (db) => {
+    // Limite do plano (migration 128): a linha da loja travada segura dois
+    // cadastros ao mesmo tempo de passarem juntos do limite.
+    const { rows: loja } = await db.query('SELECT id FROM lojas WHERE id = $1 FOR UPDATE', [lojaId]);
+    if (!loja[0]) throw new ErroLoja('loja não encontrada', 404);
+    await conferirLimiteDeEspacos(db, lojaId);
+    try {
+      const { rows } = await db.query(
+        `INSERT INTO lojas_espacos (loja_id, slug, status, enviado_em, ${colunas.join(', ')})
+         VALUES ($1, $2, $3, ${enviar ? 'now()' : 'NULL'}, ${colunas.map((_, i) => `$${i + 4}`).join(', ')}) RETURNING *`,
+        [lojaId, s, status, ...colunas.map((c) => e[c])],
+      );
+      await registrarEvento(db, lojaId, 'espaco_criado', { espaco_id: rows[0].id, slug: s, status }, autor);
+      return rows[0];
+    } catch (err) {
+      if (unicoViolado(err)) throw new ErroLoja('a loja já tem um espaço com esse endereço', 409);
+      if (err.code === '23514') throw new ErroLoja('dados do espaço inválidos');
+      throw err;
+    }
+  });
+  if (enviar) await avisos.avisarEspacoNaFila(criado.id);
+  return criado;
 }
 
 // Edição pela dona. Regras (migration 126):
@@ -932,12 +1111,18 @@ async function atualizarEspaco(lojaId, espacoId, dados, autor) {
   }
   if (!Object.keys(e).length && pedido === undefined) throw new ErroLoja('nada para alterar');
   const r = await emTransacao(async (db) => {
+    // A loja primeiro (mesma ordem de trava de criarEspaco): sair do arquivo
+    // conta no limite de espaços do plano.
+    await db.query('SELECT id FROM lojas WHERE id = $1 FOR UPDATE', [lojaId]);
     const { rows: linhas } = await db.query('SELECT * FROM lojas_espacos WHERE id = $1 AND loja_id = $2 FOR UPDATE', [
       espacoId,
       lojaId,
     ]);
     const atual = linhas[0];
     if (!atual) throw new ErroLoja('espaço não encontrado', 404);
+    if (atual.status === 'arquivado' && pedido !== undefined && pedido !== 'arquivado') {
+      await conferirLimiteDeEspacos(db, lojaId);
+    }
     const criticos = CAMPOS_CRITICOS.filter((c) => c in e && !mesmoValor(c, e[c], atual[c]));
     let status = atual.status;
     let aprovado = atual.aprovado_em;
@@ -1141,10 +1326,16 @@ async function espacosParaModeracao(agora = new Date()) {
 // revisão do Admin junto do resto do perfil (revisarPerfil).
 const IMAGEM_WEB = {
   logo: { ladoMaximo: 512 },
+  // Etapa 1 de refinamento (migration 128): banner (capa horizontal) e a
+  // galeria da empresa passam pelo mesmo sanitizador da foto do espaço.
+  banner: { ladoMaximo: 1600, saida: 'jpeg' },
+  galeria: { ladoMaximo: 1600, saida: 'jpeg' },
   espaco: { ladoMaximo: 1600, saida: 'jpeg' },
 };
+const LIMITE_GALERIA = 8;
 // Só o que a Mostraí grava para uma loja é apagado — nunca um caminho qualquer.
-const CAMINHO_DA_IMAGEM = /^lojas\/loja-(\d+)-(?:logo|espaco-\d+)(?:-\d+)?\.(?:jpg|png|webp)$/;
+const CAMINHO_DA_IMAGEM = /^lojas\/loja-(\d+)-(?:logo|banner|galeria|espaco-\d+)(?:-\d+)?\.(?:jpg|png|webp)$/;
+const COLUNA_DA_IMAGEM = { logo: 'logo_url', banner: 'banner_url' };
 
 function caminhoDaImagem(url) {
   const semQuery = String(url || '').split('?')[0];
@@ -1165,14 +1356,20 @@ async function gravarImagem(alvo, ids, buffer, { daDona = false } = {}) {
   if (!tipo) throw new ErroLoja('envie uma imagem (JPG, PNG ou WebP)');
   // Confere o dono ANTES de subir: espaço de outra loja não deixa arquivo
   // órfão no Storage.
-  const { rows: existe } =
-    alvo === 'logo'
-      ? await pool.query('SELECT id, status, logo_url, alteracao_pendente FROM lojas WHERE id = $1', [ids.lojaId])
-      : await pool.query('SELECT id, foto_url FROM lojas_espacos WHERE id = $1 AND loja_id = $2', [
-          ids.espacoId,
-          ids.lojaId,
-        ]);
-  if (!existe[0]) throw new ErroLoja(alvo === 'logo' ? 'loja não encontrada' : 'espaço não encontrado', 404);
+  const daLoja = alvo !== 'espaco';
+  const { rows: existe } = daLoja
+    ? await pool.query(
+        'SELECT id, status, logo_url, banner_url, galeria_urls, alteracao_pendente FROM lojas WHERE id = $1',
+        [ids.lojaId],
+      )
+    : await pool.query('SELECT id, foto_url FROM lojas_espacos WHERE id = $1 AND loja_id = $2', [
+        ids.espacoId,
+        ids.lojaId,
+      ]);
+  if (!existe[0]) throw new ErroLoja(daLoja ? 'loja não encontrada' : 'espaço não encontrado', 404);
+  if (alvo === 'galeria' && (existe[0].galeria_urls || []).length >= LIMITE_GALERIA) {
+    throw new ErroLoja(`a galeria tem até ${LIMITE_GALERIA} fotos — remova uma antes`, 409);
+  }
   const ffmpeg = require('../lib/ffmpeg');
   const config = IMAGEM_WEB[alvo];
   const saida = config.saida || (tipo === 'image/jpeg' ? 'jpeg' : 'png');
@@ -1185,13 +1382,14 @@ async function gravarImagem(alvo, ids, buffer, { daDona = false } = {}) {
     throw err;
   }
   const ext = EXTENSAO[pronta.contentType];
-  const emRevisao = alvo === 'logo' && daDona && STATUS_COM_CURADORIA.includes(existe[0].status);
+  const coluna = COLUNA_DA_IMAGEM[alvo];
+  const emRevisao = Boolean(coluna) && daDona && STATUS_COM_CURADORIA.includes(existe[0].status);
   const caminho =
     alvo === 'espaco'
       ? `lojas/loja-${ids.lojaId}-espaco-${ids.espacoId}.${ext}`
-      : emRevisao
-        ? `lojas/loja-${ids.lojaId}-logo-${Date.now()}.${ext}`
-        : `lojas/loja-${ids.lojaId}-logo.${ext}`;
+      : alvo === 'galeria' || emRevisao
+        ? `lojas/loja-${ids.lojaId}-${alvo}-${Date.now()}.${ext}`
+        : `lojas/loja-${ids.lojaId}-${alvo}.${ext}`;
   let url;
   try {
     url = await ffmpeg.subirParaStorage(pronta.buffer, caminho, pronta.contentType);
@@ -1199,31 +1397,46 @@ async function gravarImagem(alvo, ids, buffer, { daDona = false } = {}) {
     throw new ErroLoja('falha ao salvar a imagem', 502);
   }
   const final = `${url}?v=${Date.now()}`;
-  const anterior = alvo === 'logo' ? existe[0].logo_url : existe[0].foto_url;
+
+  if (alvo === 'galeria') {
+    // Entra no fim da galeria, com o limite conferido de novo no próprio
+    // UPDATE (dois envios ao mesmo tempo não passam de 8).
+    const { rows: g } = await pool.query(
+      `UPDATE lojas SET galeria_urls = galeria_urls || to_jsonb($2::text), atualizado_em = now()
+        WHERE id = $1 AND jsonb_array_length(galeria_urls) < $3 RETURNING galeria_urls`,
+      [ids.lojaId, final, LIMITE_GALERIA],
+    );
+    if (!g[0]) {
+      await removerImagemDaLoja(ids.lojaId, final);
+      throw new ErroLoja(`a galeria tem até ${LIMITE_GALERIA} fotos — remova uma antes`, 409);
+    }
+    return { url: final, galeria_urls: g[0].galeria_urls };
+  }
+
+  const anterior = daLoja ? existe[0][coluna] : existe[0].foto_url;
 
   if (emRevisao) {
-    // A logo pública continua a aprovada; a nova entra no pedido de revisão.
-    const pendenteAntes = existe[0].alteracao_pendente?.logo_url || null;
+    // A imagem pública continua a aprovada; a nova entra no pedido de revisão.
+    const pendenteAntes = existe[0].alteracao_pendente?.[coluna] || null;
     const loja = await emTransacao(async (db) => {
       const { rows } = await db.query('SELECT * FROM lojas WHERE id = $1 FOR UPDATE', [ids.lojaId]);
-      return gravarAlteracaoPendente(db, rows[0], juntarAlteracao(rows[0], { logo_url: final }), ids.autor);
+      return gravarAlteracaoPendente(db, rows[0], juntarAlteracao(rows[0], { [coluna]: final }), ids.autor);
     });
     if (pendenteAntes) await removerImagemDaLoja(ids.lojaId, pendenteAntes);
     await avisos.avisarPerfilPendente(loja);
     return { url: final, revisao_exigida: true, em_revisao: true };
   }
 
-  const { rows } =
-    alvo === 'logo'
-      ? await pool.query('UPDATE lojas SET logo_url = $2, atualizado_em = now() WHERE id = $1 RETURNING id', [
-          ids.lojaId,
-          final,
-        ])
-      : await pool.query(
-          'UPDATE lojas_espacos SET foto_url = $3, atualizado_em = now() WHERE id = $1 AND loja_id = $2 RETURNING id',
-          [ids.espacoId, ids.lojaId, final],
-        );
-  if (!rows[0]) throw new ErroLoja(alvo === 'logo' ? 'loja não encontrada' : 'espaço não encontrado', 404);
+  const { rows } = daLoja
+    ? await pool.query(`UPDATE lojas SET ${coluna} = $2, atualizado_em = now() WHERE id = $1 RETURNING id`, [
+        ids.lojaId,
+        final,
+      ])
+    : await pool.query(
+        'UPDATE lojas_espacos SET foto_url = $3, atualizado_em = now() WHERE id = $1 AND loja_id = $2 RETURNING id',
+        [ids.espacoId, ids.lojaId, final],
+      );
+  if (!rows[0]) throw new ErroLoja(daLoja ? 'loja não encontrada' : 'espaço não encontrado', 404);
   // Trocou de arquivo (outra extensão): o antigo sai do bucket. Mesmo caminho
   // = o upload já sobrescreveu.
   if (anterior && caminhoDaImagem(anterior) !== caminho) await removerImagemDaLoja(ids.lojaId, anterior);
@@ -1232,6 +1445,23 @@ async function gravarImagem(alvo, ids, buffer, { daDona = false } = {}) {
     alvo === 'espaco' ? await invalidarAprovacao(pool, ids.lojaId, ids.espacoId, 'foto', ids.autor) : false;
   if (revisao) await avisos.avisarEspacoNaFila(ids.espacoId);
   return { url: final, revisao_exigida: revisao };
+}
+
+// Tira uma foto da galeria (a dona, ou o Admin moderando): sai da lista e do
+// bucket. URL que não está na galeria desta loja = 404, nada apagado.
+async function removerDaGaleria(lojaId, url, autor) {
+  const alvo = String(url || '');
+  const { rows } = await pool.query(
+    `UPDATE lojas SET galeria_urls = COALESCE((SELECT jsonb_agg(x) FROM jsonb_array_elements(galeria_urls) x
+                                               WHERE x #>> '{}' <> $2), '[]'::jsonb),
+            atualizado_em = now()
+      WHERE id = $1 AND galeria_urls @> jsonb_build_array($2::text) RETURNING galeria_urls`,
+    [lojaId, alvo],
+  );
+  if (!rows[0]) throw new ErroLoja('foto não encontrada na galeria', 404);
+  await registrarEvento(pool, lojaId, 'galeria_foto_removida', {}, autor);
+  await removerImagemDaLoja(lojaId, alvo);
+  return { galeria_urls: rows[0].galeria_urls };
 }
 
 // ------------------------------------------------------------------ formatos
@@ -1381,7 +1611,22 @@ async function removerFormato(lojaId, formatoId, autor) {
 // ------------------------------------------------------------------ vitrine
 // O que a vitrine mostra de uma loja e de um espaço: nada de documento,
 // razão social, conta, assinatura ou valores do contrato.
-const LOJA_PUBLICA = `l.slug, l.nome, l.cidade, l.uf, l.descricao, l.logo_url, l.cor_primaria, l.telefone, l.email`;
+// Nível de destaque da loja na vitrine: o do contrato em curso (0 sem
+// contrato — por taxa). Migration 128.
+const DESTAQUE_SQL = (l) =>
+  `COALESCE((SELECT max(sa.nivel_destaque) FROM assinaturas_loja sa WHERE sa.loja_id = ${l}.id AND sa.status = 'ativa'), 0)`;
+const LOJA_PUBLICA = `l.slug, l.nome, l.cidade, l.uf, l.descricao, l.logo_url, l.cor_primaria, l.telefone, l.email,
+  l.banner_url, l.cor_secundaria, l.categoria, l.subcategoria, l.whatsapp, l.horario_funcionamento, l.horarios_especiais,
+  l.instagram_url, l.facebook_url, l.tiktok_url, l.site_url, l.endereco, l.latitude, l.longitude, l.galeria_urls,
+  l.seo_titulo, l.seo_descricao, ${DESTAQUE_SQL('l')} AS nivel_destaque`;
+// O que a página pública recebe da loja: coordenadas como número e o selo do plano.
+const lojaParaPublico = (l) => ({
+  ...l,
+  latitude: l.latitude === null || l.latitude === undefined ? null : Number(l.latitude),
+  longitude: l.longitude === null || l.longitude === undefined ? null : Number(l.longitude),
+  nivel_destaque: Number(l.nivel_destaque || 0),
+  selo: SELO_DO_DESTAQUE[Number(l.nivel_destaque || 0)] ?? null,
+});
 const ESPACO_PUBLICO = `e.slug, e.nome, e.tipo, e.descricao, e.endereco, e.bairro, e.cidade, e.uf, e.latitude, e.longitude,
   e.medidas, e.fluxo_estimado_mensal, e.preco, e.periodo_preco, e.foto_url, e.disponibilidade, e.beneficios,
   e.nota_media, e.avaliacoes_total`;
@@ -1444,7 +1689,8 @@ async function vitrine(
   const busca = texto(q, 'busca', { max: 80 });
   const disp = !disponibilidade ? null : disponibilidade === 'com_vaga' ? COM_VAGA : [disponibilidade];
   const { rows } = await pool.query(
-    `SELECT ${ESPACO_CARTAO}, l.slug AS loja_slug, l.nome AS loja_nome, l.logo_url AS loja_logo
+    `SELECT ${ESPACO_CARTAO}, l.slug AS loja_slug, l.nome AS loja_nome, l.logo_url AS loja_logo,
+            ${DESTAQUE_SQL('l')} AS loja_destaque
        FROM lojas_espacos e JOIN lojas l ON l.id = e.loja_id
       WHERE e.status = 'publicado' AND e.bloqueado_admin_em IS NULL AND ${visivelSql('l', '$1')}
         AND ($2::text IS NULL OR lower(e.cidade) = lower($2))
@@ -1452,11 +1698,15 @@ async function vitrine(
         AND ($4::text IS NULL OR e.uf = $4)
         AND ($5::text[] IS NULL OR e.disponibilidade = ANY($5))
         AND ($6::text IS NULL OR e.nome ILIKE $6 OR e.bairro ILIKE $6 OR e.cidade ILIKE $6 OR l.nome ILIKE $6)
-      ORDER BY ${ordemSql}
+      ORDER BY loja_destaque DESC, ${ordemSql}
       LIMIT 500`,
     [hoje, c, tipo || null, u, disp, busca ? curinga(busca) : null],
   );
-  return rows.map(comNota);
+  // Plano da loja antes do critério escolhido (Pro → Essencial → Start → sem plano).
+  return rows.map((r) => {
+    const destaque = Number(r.loja_destaque || 0);
+    return { ...comNota(r), loja_destaque: destaque, loja_selo: SELO_DO_DESTAQUE[destaque] ?? null };
+  });
 }
 
 // As opções dos filtros: só o que existe na vitrine hoje (cidade com UF e
@@ -1505,7 +1755,38 @@ async function lojaPublica(slugLoja, agora = new Date()) {
     [loja.id],
   );
   const { id: _id, ...publica } = loja;
-  return { ...publica, espacos: espacos.map((e) => comNota({ ...e, loja_slug: loja.slug, loja_logo: loja.logo_url })) };
+  return {
+    ...lojaParaPublico(publica),
+    espacos: espacos.map((e) => comNota({ ...e, loja_slug: loja.slug, loja_logo: loja.logo_url })),
+  };
+}
+
+// Pré-visualização da dona (aba 05): a página como fica, mesmo fora da
+// vitrine, já com o que está em revisão (nome, contato, logo, banner,
+// endereço) e com os espaços que ainda não foram publicados (marcados).
+// Só a própria loja (a rota não recebe id).
+async function previaDaDona(lojaId) {
+  const { rows } = await pool.query(
+    `SELECT l.id, l.status, l.alteracao_pendente, ${LOJA_PUBLICA} FROM lojas l WHERE l.id = $1`,
+    [lojaId],
+  );
+  if (!rows[0]) return null;
+  const { id, status, alteracao_pendente: pendente, ...publica } = rows[0];
+  const pedido = pendente || {};
+  const comPedido = { ...publica };
+  for (const c of [...CAMPOS_PERFIL_CURADOS, ...IMAGENS_CURADAS]) if (c in pedido) comPedido[c] = pedido[c];
+  const { rows: espacos } = await pool.query(
+    `SELECT ${ESPACO_CARTAO}, e.status AS status_espaco FROM lojas_espacos e
+      WHERE e.loja_id = $1 AND e.status <> 'arquivado' ORDER BY e.ordem, e.id`,
+    [id],
+  );
+  return {
+    ...lojaParaPublico(comPedido),
+    previa: true,
+    status_loja: status,
+    em_revisao: Object.keys(pedido),
+    espacos: espacos.map((e) => comNota({ ...e, loja_slug: comPedido.slug, loja_logo: comPedido.logo_url })),
+  };
 }
 
 // Página do espaço (/loja/<slug>/<espaco>): o espaço inteiro, os formatos e
@@ -1531,7 +1812,7 @@ async function espacoPublico(slugLoja, slugEspaco, agora = new Date()) {
   ]);
   const { id: _id, ...publica } = loja;
   return {
-    loja: publica,
+    loja: lojaParaPublico(publica),
     espaco: { ...publicoDoEspaco(espaco), formatos: formatos.get(espacoId) || [] },
     avaliacoes: avaliacoes.rows,
   };
@@ -1711,6 +1992,8 @@ async function candidatarLoja(contaId, dados) {
     throw new ErroLoja('escolha a modalidade: por taxa, contrato mensal ou contrato anual');
   }
   if (!l.documento) throw new ErroLoja('CNPJ ou CPF é obrigatório');
+  // Empresa (CNPJ) informa a razão social; pessoa física (CPF) não precisa.
+  if (l.documento.length === 14 && !l.razao_social) throw new ErroLoja('razão social é obrigatória para CNPJ');
   if (!l.telefone) throw new ErroLoja('WhatsApp ou telefone é obrigatório');
   if (!l.cidade) throw new ErroLoja('cidade é obrigatória');
   if (!l.uf) throw new ErroLoja('UF é obrigatória');
@@ -1736,6 +2019,27 @@ async function candidatarLoja(contaId, dados) {
   });
   await avisos.avisarCandidatura(loja.id);
   return loja;
+}
+
+// Conta única (Etapa 1 de refinamento): o formulário "Criar minha loja" já
+// vem com o que a conta tem. Documento só se o dígito confere.
+async function sugestaoDaConta(contaId) {
+  const { rows } = await pool.query(
+    'SELECT nome_empresa, cpf_cnpj, contato_telefone, contato_email, cidade, uf FROM anunciantes WHERE id = $1',
+    [contaId],
+  );
+  const c = rows[0];
+  if (!c) return null;
+  const { validarCpfOuCnpj, formatar } = require('../br/documento');
+  const tel = soDigitos(c.contato_telefone);
+  return {
+    nome: c.nome_empresa || null,
+    documento: c.cpf_cnpj && !validarCpfOuCnpj(c.cpf_cnpj) ? formatar(c.cpf_cnpj) : null,
+    telefone: tel && tel.length >= 10 && tel.length <= 11 ? tel : null,
+    email: c.contato_email && !/\.invalid$/.test(c.contato_email) ? c.contato_email : null,
+    cidade: c.cidade || null,
+    uf: c.uf || null,
+  };
 }
 
 // O que a conta vê da própria candidatura (a página "Criar minha loja").
@@ -1938,6 +2242,10 @@ async function anonimizarCandidaturasRecusadas() {
   const { rowCount } = await pool.query(
     `UPDATE lojas SET nome = 'Candidatura recusada', slug = 'recusada-' || id, razao_social = NULL, documento = NULL,
             email = NULL, telefone = NULL, descricao = '', logo_url = NULL, cor_primaria = NULL, motivo_status = NULL,
+            whatsapp = NULL, banner_url = NULL, categoria = NULL, subcategoria = NULL, horario_funcionamento = NULL,
+            horarios_especiais = NULL, instagram_url = NULL, facebook_url = NULL, tiktok_url = NULL, site_url = NULL,
+            cor_secundaria = NULL, seo_titulo = NULL, seo_descricao = NULL, endereco = NULL, latitude = NULL,
+            longitude = NULL, galeria_urls = '[]'::jsonb,
             atualizado_em = now()
       WHERE recusada_em < now() - make_interval(months => $1) AND slug <> 'recusada-' || id`,
     [RETENCAO_RECUSA_MESES],
@@ -1983,7 +2291,14 @@ async function anonimizarLojaDaConta(contaId, agora = new Date()) {
     if (!loja || loja.anonimizada_em) return null;
     const { rows: espacos } = await db.query('SELECT id, foto_url FROM lojas_espacos WHERE loja_id = $1', [loja.id]);
     const ids = espacos.map((e) => e.id);
-    imagens.push(loja.logo_url, loja.alteracao_pendente?.logo_url, ...espacos.map((e) => e.foto_url));
+    imagens.push(
+      loja.logo_url,
+      loja.banner_url,
+      loja.alteracao_pendente?.logo_url,
+      loja.alteracao_pendente?.banner_url,
+      ...(loja.galeria_urls || []),
+      ...espacos.map((e) => e.foto_url),
+    );
     const contatos = await db.query('DELETE FROM lojas_contatos WHERE loja_id = $1', [loja.id]);
     const avaliacoes = await db.query('DELETE FROM lojas_espacos_avaliacoes WHERE espaco_id = ANY($1::int[])', [ids]);
     await db.query('DELETE FROM lojas_espacos_formatos WHERE espaco_id = ANY($1::int[])', [ids]);
@@ -1998,6 +2313,10 @@ async function anonimizarLojaDaConta(contaId, agora = new Date()) {
     const { rows: nova } = await db.query(
       `UPDATE lojas SET nome = 'Loja removida', slug = 'removida-' || id, email = NULL, telefone = NULL,
               descricao = '', logo_url = NULL, cor_primaria = NULL, cidade = NULL, uf = NULL,
+              whatsapp = NULL, banner_url = NULL, categoria = NULL, subcategoria = NULL, horario_funcionamento = NULL,
+              horarios_especiais = NULL, instagram_url = NULL, facebook_url = NULL, tiktok_url = NULL, site_url = NULL,
+              cor_secundaria = NULL, seo_titulo = NULL, seo_descricao = NULL, endereco = NULL, latitude = NULL,
+              longitude = NULL, galeria_urls = '[]'::jsonb,
               status = 'encerrada', motivo_status = $2,
               alteracao_pendente = NULL, alteracao_enviada_em = NULL, alteracao_motivo = NULL,
               razao_social = CASE WHEN $3 THEN razao_social ELSE NULL END,
@@ -2084,6 +2403,14 @@ function iniciarRetencao() {
 }
 
 module.exports = {
+  config,
+  LIMITE_SEM_PLANO,
+  LIMITE_GALERIA,
+  planoDaLoja,
+  listarPlanosPublicos,
+  removerDaGaleria,
+  previaDaDona,
+  sugestaoDaConta,
   lojasDoSitemap,
   ANOS_GUARDA_FISCAL,
   CAMPOS_PERFIL_CURADOS,

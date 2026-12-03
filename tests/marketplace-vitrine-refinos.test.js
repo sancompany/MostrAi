@@ -53,6 +53,7 @@ const novoPlano = () =>
 const CANDIDATURA = (nome) => ({
   nome,
   documento: '11.222.333/0001-81',
+  razao_social: 'Painéis Teste Ltda',
   telefone: '(16) 99999-0000',
   cidade: 'Matão',
   uf: 'SP',
@@ -434,8 +435,10 @@ test('card enxuto: só foto, logo da loja, nome, estrelas e selo (mais cidade/UF
     'cidade',
     'disponibilidade',
     'foto_url',
+    'loja_destaque',
     'loja_logo',
     'loja_nome',
+    'loja_selo',
     'loja_slug',
     'nome',
     'nota',
@@ -552,9 +555,10 @@ test('rotas ligadas: candidatura com modalidade, painel fechado até aprovar, pa
     const conta = await novaConta();
     const daConta = { 'x-conta': String(conta.id) };
     assert.strictEqual((await app.chamar('POST', '/conta/loja/candidatura', CANDIDATURA('X'))).status, 401);
-    assert.deepStrictEqual((await app.chamar('GET', '/conta/loja/candidatura', null, daConta)).corpo, {
-      candidatura: null,
-    });
+    const semCandidatura = (await app.chamar('GET', '/conta/loja/candidatura', null, daConta)).corpo;
+    assert.strictEqual(semCandidatura.candidatura, null);
+    // Sugestão da conta para preencher o formulário (só o que já é dela).
+    assert.ok(semCandidatura.sugestao && typeof semCandidatura.sugestao === 'object');
     assert.strictEqual((await app.chamar('GET', '/conta/loja', null, daConta)).status, 404);
 
     const nome = `Outdoors ${sufixo()}`;

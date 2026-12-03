@@ -1004,6 +1004,7 @@ test('rede própria intacta: playlist idêntica e conta anunciante sem plano/cic
   const cand = await lojas.candidatarLoja(conta.id, {
     nome: `Telas da Conta ${sufixo()}`,
     documento: '11222333000181',
+    razao_social: 'Telas da Conta Ltda',
     telefone: '16999990000',
     cidade: 'Matão',
     uf: 'SP',

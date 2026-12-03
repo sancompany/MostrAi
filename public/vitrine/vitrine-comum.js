@@ -91,7 +91,7 @@
       <a class="espaco-card-link" href="${href}" aria-label="${esc(`${e.nome}${e.loja_nome ? `, de ${e.loja_nome}` : ''}`)}">
         <div class="ponto-card-media">${foto(e.foto_url, e.nome)}${logoDaLoja(e.loja_logo, e.loja_nome)}</div>
         <h4>${esc(e.nome)}</h4>
-        <div class="espaco-card-linha">${estrelas(e)}${seloDisponibilidade(e.disponibilidade)}</div>
+        <div class="espaco-card-linha">${estrelas(e)}${seloDisponibilidade(e.disponibilidade)}${seloDoPlano(e.loja_selo)}</div>
       </a>
     </article>`;
   }
@@ -184,7 +184,23 @@
     return `${x.charAt(0).toUpperCase()}${x.slice(1)}${/[.!?]$/.test(x) ? '' : '.'}`;
   }
 
+  // "Falar no WhatsApp" (Etapa 1 de refinamento): wa.me com o número com DDI
+  // 55 e a mensagem pronta. Número fora de 10/11 dígitos não vira link.
+  function linkWhatsapp(numero, mensagem) {
+    const d = String(numero || '').replace(/\D/g, '');
+    if (d.length !== 10 && d.length !== 11) return null;
+    return `https://wa.me/55${d}?text=${encodeURIComponent(mensagem || '')}`;
+  }
+
+  // Selo do plano da loja: "Verificada" no Essencial, "Pro" no Pro.
+  function seloDoPlano(selo) {
+    if (!selo) return '';
+    return `<span class="badge selo-plano selo-plano-${selo === 'Pro' ? 'pro' : 'verificada'}">${selo === 'Pro' ? '★ Pro' : '✓ Verificada'}</span>`;
+  }
+
   window.VITRINE = {
+    linkWhatsapp,
+    seloDoPlano,
     TIPOS,
     PERIODO,
     DISPONIBILIDADE,

@@ -1,6 +1,28 @@
 # Current Handoff
 
 ## Updated
+2026-12-03 — **Marketplace: Etapa 1 de refinamento** (pedido do dono), branch
+`claude/beautiful-faraday-cjq1nt-marketplace-melhorias` (PR #174). Migration
+128 (aditiva, só tabelas do Marketplace): `planos_loja`/`assinaturas_loja`
+com `limite_espacos` (NULL = ilimitado) e `nivel_destaque` (1–3); seed
+idempotente Start R$ 29/3/1, Essencial R$ 69/10/2, Pro R$ 99/ilimitado/3
+(mensais, 1 mês = "30 dias"); `lojas` com banner, galeria (jsonb ≤ 8),
+categoria, WhatsApp, endereço+coordenadas, horários, redes, site, cor
+secundária, SEO; RLS reafirmado nas 9 tabelas. Código: conta única → "Criar
+loja" (`destinoDeVolta` em `public/config.js`, lista fechada de rotas sem
+`.html`; CTAs na Home, menu público e painel da conta; `sugestao` da conta
+no formulário; razão social obrigatória só com CNPJ), limite de espaços no
+`criarEspaco`/`atualizarEspaco` com a loja travada, painel em 5 abas,
+pré-visualização (`/anunciante/minha-loja/previa`), página da loja
+institucional com WhatsApp e selo, vitrine ordenada por destaque. Testes em
+`tests/marketplace-etapa1.test.js`. Rodar os testes do Marketplace com
+`NODE_ENV=test` (senão o LISTEN do SSE segura o processo).
+Não desfazer sem contexto (provisório, a confirmar com o dono): loja por taxa
+com limite 3 e destaque 0 (`LIMITE_SEM_PLANO`; `config.limiteSemPlano` só é
+mexido em teste); galeria sem revisão prévia; banner, WhatsApp e slug
+curados. A Política de Privacidade não foi mexida (não pedido) — o inventário
+foi atualizado; pendência em docs/marketplace/README.md, item 9.
+
 2026-12-02 — **PUBLICADO: Marketplace, pacote da auditoria** (PR #173, squash
 `99be27a`, com autorização do dono). Backup antes do deploy:
 `/backups/mostrai-20261202-193340.sql.gz` (184 KB, conferido pelo script).

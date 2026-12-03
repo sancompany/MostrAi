@@ -74,6 +74,7 @@ const novoPlano = (modalidade = 'mensal') =>
 const CANDIDATURA = (nome, modalidade) => ({
   nome,
   documento: '11.222.333/0001-81',
+  razao_social: 'Painéis Teste Ltda',
   telefone: '(16) 99999-0000',
   cidade: 'Matão',
   uf: 'SP',
@@ -343,6 +344,11 @@ test('condições: o Admin muda percentual e modalidade depois da aprovação; a
 // ---------------------------------------------------------------------------
 // 4. Curadoria individual dos espaços.
 test('curadoria: a dona envia; o Admin aprova ou pede ajuste com motivo; o reenvio volta à fila', async () => {
+  // Mais de 3 espaços numa loja por taxa (limite sem plano, migration 128): ajustado só neste teste.
+  lojas.config.limiteSemPlano = null;
+  test.after(() => {
+    lojas.config.limiteSemPlano = lojas.LIMITE_SEM_PLANO;
+  });
   const { lojaId, slug } = await lojaPorTaxa();
   const e = await enviar(lojaId, ESPACO('cur-1'));
   assert.strictEqual(e.status, 'pendente_aprovacao');
@@ -551,6 +557,11 @@ test('curadoria × moderação: bloqueio derruba a aprovação; liberar não rep
 // ---------------------------------------------------------------------------
 // 5. Vitrine: filtros, busca e ordem.
 test('vitrine: cidade/UF, tipo, disponibilidade (com vaga), busca por nome/bairro/cidade/loja e ordem; opções só do que está na vitrine', async () => {
+  // Mais de 3 espaços numa loja por taxa (limite sem plano, migration 128): ajustado só neste teste.
+  lojas.config.limiteSemPlano = null;
+  test.after(() => {
+    lojas.config.limiteSemPlano = lojas.LIMITE_SEM_PLANO;
+  });
   const marca = sufixo().replace(/[^a-z]/g, 'x');
   const C1 = `Vila ${marca}`;
   const C2 = `Serra ${marca}`;

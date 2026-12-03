@@ -2,7 +2,9 @@
 
 Todas as telas, abas, janelas, formulários e estados de tela do Marketplace de
 Lojas, e o que leva de uma à outra. Lido do código em 02/12/2026, na branch do
-PR #173 (`claude/beautiful-faraday-cjq1nt-marketplace-melhorias`):
+PR #173 (`claude/beautiful-faraday-cjq1nt-marketplace-melhorias`), e atualizado
+em 03/12/2026 com a Etapa 1 de refinamento (migration 128: 5 abas,
+pré-visualização, volta do login para "Criar loja", CTAs novas):
 
 - `src/lojas/paginas/*.html` (`marketplace`, `loja`, `espaco`, `criar-loja`, `minha-loja`)
 - `public/vitrine/*.js` (`marketplace.page.js`, `loja.page.js`, `espaco.page.js`,
@@ -13,8 +15,8 @@ PR #173 (`claude/beautiful-faraday-cjq1nt-marketplace-melhorias`):
 - `src/lojas/routes.js` (rotas e a chave `MARKETPLACE_ATIVO`)
 
 Complementa `docs/teia.md` (seção "Marketplace de Lojas"), que mapeia as
-**funções**. Este documento mapeia as **telas**: são 60 itens e 106 ligações.
-A página "Telas do Marketplace" (grafo interativo) é a versão resumida, com 37
+**funções**. Este documento mapeia as **telas**: são 62 itens e 116 ligações.
+A página "Telas do Marketplace" (grafo interativo, anterior à Etapa 1) é a versão resumida, com 37
 itens; ela junta estados e janelas que aqui aparecem separados. A estrutura
 completa para o diagrama está na seção 2.3.
 
@@ -36,11 +38,11 @@ Tipos usados:
 
 ### 1.1 Portas de entrada (fora do Marketplace, na Mostraí Core)
 
-**E1 · Menu público → "Marketplace"** — item de menu.
-- **Onde:** `public/layout.js`, `navPublico()`. Fica logo depois de "Onde estamos?" (`/pontos.html`), como `LINK_MARKETPLACE` com `data-mkt hidden`.
-- **Exibe:** o link `/marketplace`. Nasce escondido e só aparece quando `GET /marketplace/api/estado` responde `{ativo: true}` (`pintarMarketplace`). O estado fica guardado 5 minutos no `sessionStorage` (`mostrai.mkt`).
+**E1 · Menu público → "Marketplace" e "Criar loja"** — itens de menu.
+- **Onde:** `public/layout.js`, `navPublico()`. Ficam logo depois de "Onde estamos?" (`/pontos.html`), como `LINK_MARKETPLACE` e `LINK_CRIAR_LOJA_PUBLICO` (Etapa 1), os dois com `data-mkt hidden`.
+- **Exibe:** os links `/marketplace` e `/anunciante/criar-loja`. Nasce escondido e só aparece quando `GET /marketplace/api/estado` responde `{ativo: true}` (`pintarMarketplace`). O estado fica guardado 5 minutos no `sessionStorage` (`mostrai.mkt`).
 - **Chega de:** qualquer página com `data-layout="publico"`.
-- **Leva para:** V1 (vitrine).
+- **Leva para:** V1 (vitrine); "Criar loja" → D1 (sem sessão) ou D2 (com sessão).
 
 **E2 · Menu da conta → "Minha loja" e "Criar loja"** — itens de menu.
 - **Onde:** `public/layout.js`. São dois menus.
@@ -52,17 +54,17 @@ Tipos usados:
 - **Chega de:** qualquer página com a conta logada.
 - **Leva para:** "Minha loja" → D8 (painel). "Criar loja" → D2/D3/D4/D5, conforme o estado da candidatura. "Marketplace" → V1.
 
-**E3 · Home → chamada "Criar minha loja"** — trecho da página.
-- **Onde:** `public/index.html:102`, `<span data-mkt hidden>`.
-- **Exibe:** "Tem painéis, totens ou outdoors? Criar minha loja no Marketplace." Some com a chave desligada.
+**E3 · Home → "Criar loja de DOOH" e "Criar minha loja"** — trechos da página.
+- **Onde:** `public/index.html`: o botão "Criar loja de DOOH" na fila de botões do topo (Etapa 1) e a chamada `<span data-mkt hidden>` mais abaixo.
+- **Exibe:** "Criar loja de DOOH" e "Tem painéis, totens ou outdoors? Criar minha loja no Marketplace." Os dois somem com a chave desligada.
 - **Chega de:** `/`.
 - **Leva para:** `/anunciante/criar-loja` (D1 sem sessão; D2 com sessão).
 
 **E4 · Entrar / Criar conta** — páginas da Core.
 - **Onde:** `/anunciante/login.html` e `/anunciante/cadastro.html`.
-- **Exibe:** login e cadastro da Mostraí. A volta ao Marketplace é pelo menu (E2), não automática. O login só volta para páginas `.html`.
-- **Chega de:** D1 ("Criar minha conta" / "Já tenho conta: entrar") e dos botões do menu público.
-- **Leva para:** o Painel da conta; dali, E2.
+- **Exibe:** login e cadastro da Mostraí. Desde a Etapa 1 (03/12/2026) os dois guardam `?voltar=` e o passam de um para o outro ("Criar conta" ↔ "Entrar"); `window.destinoDeVolta` (`public/config.js`) aceita as páginas `.html` de sempre e, sem extensão, só `/anunciante/criar-loja`, `/anunciante/minha-loja` e `/anunciante/minha-loja/previa`.
+- **Chega de:** D1 ("Criar minha conta" / "Já tenho conta: entrar", com `?voltar=/anunciante/criar-loja`), D14 sem sessão e dos botões do menu público.
+- **Leva para:** com `voltar` = criar loja, direto ao formulário (D2); com `voltar` = prévia, D14; sem `voltar`, o Painel da conta e, dali, E2/E8.
 
 **E5 · Perfil → "Excluir minha conta"** — botão da Core.
 - **Onde:** `public/perfil.js:126`, que chama `POST /anunciantes/me/excluir`.
@@ -83,6 +85,12 @@ Tipos usados:
 - **Chega de:** V3 (ações do topo).
 - **Leva para:** fora do site.
 
+**E8 · Painel da conta → "Criar loja de DOOH"** — aviso no painel (Etapa 1).
+- **Onde:** `public/anunciante/painel.html`, `<p class="dashboard-notice painel-loja-cta" data-mkt data-criar-loja hidden>` logo depois dos alertas da conta.
+- **Exibe:** o convite para abrir a loja, só com a chave ligada **e** para conta sem loja (a mesma regra do "Criar loja" do menu, `pintarMarketplace`).
+- **Chega de:** o Painel da conta (inclusive depois do login sem `voltar`).
+- **Leva para:** D2 (ou o estado da candidatura: D3, D4, D5).
+
 ### 1.2 Visitante (sem login)
 
 **V1 · Vitrine** — página `/marketplace`.
@@ -91,7 +99,8 @@ Tipos usados:
   - o título "Espaços de publicidade, direto com quem tem";
   - os filtros: Buscar, Cidade (só as cidades com espaço na vitrine), Tipo de mídia, Disponibilidade (Qualquer, Com vaga, Só disponíveis, Parcialmente lotado, Temporariamente indisponível, Indisponível) e Ordenar (Mais recentes, Melhor avaliados, Cidade A–Z);
   - a contagem;
-  - os cards enxutos (foto, logo da loja, nome, estrelas, selo).
+  - os cards enxutos (foto, logo da loja, nome, estrelas, selo de disponibilidade e o selo do plano — "✓ Verificada" no Essencial, "★ Pro" no Pro).
+- **Ordem:** o destaque do plano da loja vem antes do critério escolhido (Pro → Essencial → Start → sem plano).
 - **Endereço:** os filtros vão para o endereço (`?q=&cidade=&uf=&tipo=&disponibilidade=&ordem=`, via `history.replaceState`). A busca espera 300 ms de digitação.
 - **Estados:**
   - "Carregando os espaços...";
@@ -102,19 +111,22 @@ Tipos usados:
 - **Leva para:** V3 (o card inteiro é link para `/loja/<slug>/<espaço>`); "Crie a sua loja" → D1/D2.
 
 **V2 · Página da loja** — página `/loja/<slug>`.
-- **Onde:** `loja.html` + `loja.page.js`. O título, a descrição e as tags `og:` saem no HTML do servidor.
+- **Onde:** `loja.html` + `loja.page.js`. O título, a descrição e as tags `og:` saem no HTML do servidor — com o título e a descrição de SEO da loja (aba 04) quando houver, e o banner como `og:image`.
 - **Exibe:**
   - "← Todos os espaços do Marketplace";
-  - cor e logo da loja, cidade/UF, nome, descrição;
+  - o banner (aba 01), as duas cores e a logo da loja, categoria · subcategoria — cidade/UF, nome, o selo do plano, descrição;
   - contatos públicos: e-mail `mailto:` e telefone `tel:`;
+  - "Falar no WhatsApp" (`wa.me/55<número>` com "Olá! Vi a <loja> no Marketplace da Mostraí e quero um orçamento."; usa o WhatsApp, ou o telefone);
   - os botões "Compartilhar a loja" e "Copiar link";
+  - "Onde fica" (endereço e "Ver no mapa" → E7), "Horário de funcionamento" (com os horários especiais) e "Redes e site" (só links `http(s)`);
+  - a galeria (até 8 fotos);
   - "Espaços disponíveis" (cards);
   - a seção "Peça um orçamento" (V2f).
 - **Estados:**
   - "Esta loja ainda não publicou espaços. Mande uma mensagem pelo formulário abaixo.";
   - erro: "Não foi possível carregar a loja agora".
 - **Chega de:** V3 (migalha com o nome da loja), do sitemap e de link compartilhado.
-- **Leva para:** V3 (card), V1 (voltar) e V2f.
+- **Leva para:** V3 (card), V1 (voltar), V2f, E7 (mapa) e o WhatsApp da loja (fora do site).
 - **Fora da vitrine:** sem pagamento, vencida, suspensa, encerrada, anonimizada ou com a conta excluída, a rota responde o 404 do site (V4).
 
 **V2f · Pedido de orçamento (geral da loja)** — formulário em V2.
@@ -182,23 +194,23 @@ havia V4 previsto; o 404 passou a ser V4.)
 **D1 · Criar loja — sem sessão** — estado de `/anunciante/criar-loja`.
 - **Onde:** `criar-loja.page.js`, `semSessao()`.
 - **Exibe:** "Primeiro, a sua conta na Mostraí", explicando que a loja fica ligada a uma conta. Diz para voltar pelo botão "Criar loja" do menu.
-- **Chega de:** E3 e V1a quando não há sessão (a leitura da candidatura responde 401).
-- **Leva para:** "Criar minha conta" → `/anunciante/cadastro.html`; "Já tenho conta: entrar" → `/anunciante/login.html` (E4).
+- **Chega de:** E1, E3 e V1a quando não há sessão (a leitura da candidatura responde 401).
+- **Leva para:** "Criar minha conta" → `/anunciante/cadastro.html?voltar=%2Fanunciante%2Fcriar-loja`; "Já tenho conta: entrar" → `/anunciante/login.html?voltar=%2Fanunciante%2Fcriar-loja` (E4). Depois de entrar ou criar a conta, a pessoa volta direto a D2.
 
 **D2 · Criar loja — formulário da candidatura** — formulário.
 - **Onde:** `#formCandidatura`.
 - **Campos:**
   - nome fantasia;
   - CNPJ ou CPF, conferido pelo dígito verificador no servidor;
-  - razão social (opcional);
+  - razão social (obrigatória com CNPJ, opcional com CPF — conferido na tela e no servidor);
   - WhatsApp/telefone;
   - e-mail (opcional);
   - cidade e UF;
   - descrição (opcional);
-  - modalidade: "Por taxa", "Contrato mensal" ou "Contrato Anual+".
-- **Exibe também:** a prévia "Endereço sugerido: …/loja/<slug>". A validação na tela é "Preencha nome fantasia, CNPJ ou CPF, WhatsApp, cidade, UF e escolha a modalidade."
+  - modalidade: "Por taxa", "Contrato mensal" ou "Contrato Anual+" (a opção anual some sem plano anual ativo).
+- **Exibe também:** a prévia "Endereço sugerido: …/loja/<slug>" e os planos mensais (Start, Essencial, Pro, com o valor e os pontos, de `GET /marketplace/api/planos`). Os campos vazios vêm preenchidos com o que a conta já tem (`sugestao`: nome, documento válido, telefone, e-mail, cidade, UF). A validação na tela é "Preencha nome fantasia, CNPJ ou CPF, WhatsApp, cidade, UF e escolha a modalidade."
 - **Faz:** `POST /conta/loja/candidatura` (limitado por IP).
-- **Chega de:** E2 ("Criar loja"), E3 e V1a, com sessão e sem candidatura.
+- **Chega de:** E1 e E2 ("Criar loja"), E3, E8, V1a e E4 (volta do login/cadastro), com sessão e sem candidatura.
 - **Leva para:** D3. No servidor, enfileira M1 para o Admin. Erros aparecem no formulário (CPF/CNPJ inválido, conta que já tem loja, conta suspensa).
 
 **D3 · Candidatura em análise** — estado de `/anunciante/criar-loja`.
@@ -218,7 +230,7 @@ havia V4 previsto; o 404 passou a ser V4.)
 
 **D6 · Minha loja — esta conta não tem loja** — estado de `/anunciante/minha-loja`.
 - **Onde:** `mostrarSemLoja`, com status 404.
-- **Exibe:** "Esta conta não tem loja"; esconde o perfil e o botão "Novo espaço".
+- **Exibe:** "Esta conta não tem loja"; esconde a configuração (D13) e o botão "Novo espaço".
 - **Chega de:** acesso direto, por URL ou link antigo, de conta sem o papel `loja`.
 - **Leva para:** "Criar minha loja" → D2.
 
@@ -247,10 +259,10 @@ havia V4 previsto; o 404 passou a ser V4.)
   - "N espaços precisam de ajuste" (com os nomes);
   - "N espaços em análise";
   - "N pedidos de orçamento novos — Ver pedidos" (âncora `#tituloContatos`).
-- **Outros elementos:** o botão "Ver página pública" (só na vitrine) abre V2 em nova aba; a mensagem do painel (`#msgPainel`) mostra o retorno das ações.
-- **Seções:** D9 (espaços), D12 (pedidos) e D13 (perfil).
+- **Outros elementos:** a mensagem do painel (`#msgPainel`) mostra o retorno das ações. O "Ver página pública" foi para a aba 05 de D13.
+- **Seções:** D13 (configuração em 5 abas), D9 (espaços) e D12 (pedidos).
 - **Chega de:** E2 ("Minha loja"), D4, e-mails M4, M6, M7, M8, M9 e M10 (todos com o botão para `/anunciante/minha-loja`, sem âncora) e o Admin (A2) registrando o pagamento.
-- **Leva para:** D9, D10, D11, D12, D13, V2 e E6.
+- **Leva para:** D9, D10, D11, D12, D13 e E6.
 
 **D8a · Minha loja — aguardando pagamento ou encerrada (travada)** — estado de D8.
 - **Onde:** `travarConfiguracao`.
@@ -258,7 +270,7 @@ havia V4 previsto; o 404 passou a ser V4.)
   - aguardando pagamento: "Perfil e espaços abrem depois da confirmação do pagamento pela Mostraí.";
   - encerrada: "Loja encerrada: perfil e espaços ficam só para consulta."
 
-  O botão "Novo espaço" some e o perfil fica desabilitado. O servidor também recusa, com 409.
+  O botão "Novo espaço" some e os formulários das abas (D13) ficam desabilitados. O servidor também recusa, com 409. A pré-visualização (D14) continua abrindo.
 - **Chega de:** M4 (aprovada no contrato) e E2.
 - **Leva para:** E6. Depois de A2f ("Registrar pagamento"), o painel abre por completo (D8).
 
@@ -279,7 +291,7 @@ havia V4 previsto; o 404 passou a ser V4.)
   - "Ver página", só para espaço publicado de loja na vitrine; abre V3 em nova aba;
   - "Arquivar".
 
-  O botão "Novo espaço" abre D10. Com a lista vazia: "Nenhum espaço ainda. Cadastre o primeiro…".
+  O botão "Novo espaço" abre D10. Com a lista vazia: "Nenhum espaço ainda. Cadastre o primeiro…". Com o limite do plano cheio (Start 3, Essencial 10, Pro ilimitado; por taxa 3), criar ou desarquivar responde 409 "o plano X permite até N espaços ativos — arquive um espaço ou mude de plano".
 - **Retornos:**
   - "Espaço enviado para aprovação. A Mostraí revisa e ele entra na vitrine quando for aprovado.";
   - foto nova num espaço aprovado: o aviso de que ele volta para a revisão.
@@ -320,23 +332,26 @@ havia V4 previsto; o 404 passou a ser V4.)
 - **Chega de:** D8 (aviso "Ver pedidos" → `#tituloContatos`) e M8.
 - **Leva para:** fora do site (e-mail, WhatsApp).
 
-**D13 · Perfil da loja ("Como a loja aparece")** — seção e formulário de D8.
-- **Campos:**
-  - "Trocar logo" (arquivo JPG/PNG/WebP até 5 MB);
-  - nome da loja, cor da marca, descrição;
-  - e-mail e telefone de contato;
-  - cidade e UF;
-  - "Dados cadastrais": razão social e CNPJ/CPF, editáveis **só em rascunho** ("Conferidos pela Mostraí. Para mudar, fale com a gente.").
-- **Aviso de revisão (`#avisoPerfilRevisao`):** um de três textos:
+**D13 · Configuração da loja ("Sua loja em 5 passos")** — seção com 5 abas de D8 (`#secaoConfig`, Etapa 1 de 03/12/2026).
+- **Onde:** `minha-loja.html` (`role="tablist"`, botões `#tab-<aba>` e painéis `#aba-<aba>`) + `minha-loja.page.js` (`abrirAba`; a aba aberta fica no endereço, `#aba-<nome>`, e as setas do teclado trocam de aba). Cada formulário (`.form-loja[data-aba-form]`) envia `PATCH /conta/loja` **só com os campos da aba** e mostra o retorno na própria aba (`[data-msg]`).
+- **Aviso de revisão (`#avisoPerfilRevisao`), acima das abas:** um de três textos:
   - "Em revisão pela Mostraí: <campos>. Enquanto isso, a vitrine mostra os dados aprovados.";
   - "A Mostraí não aprovou a última alteração do perfil. Motivo: …";
-  - "Nome, logo, telefone e e-mail passam por uma revisão rápida da Mostraí…".
-- **Faz:** "Salvar perfil" envia `PATCH /conta/loja`; a logo vai por `POST /conta/loja/logo`.
-- **Retornos:**
-  - "Perfil salvo." / "Perfil salvo. Nome, logo e contato vão para a revisão da Mostraí…";
-  - "Logo atualizado." / "Logo enviado para a revisão da Mostraí — a vitrine mostra o logo atual até a aprovação."
+  - "Nome, logo, banner, telefone, WhatsApp, e-mail e o endereço da página passam por uma revisão rápida da Mostraí antes de aparecer na vitrine."
+- **01 Identidade:** nome da loja e descrição; "Trocar logo" e "Trocar banner" (arquivo JPG/PNG/WebP até 5 MB, regravado sem EXIF; `POST /conta/loja/logo` e `/conta/loja/banner`).
+- **02 Informações comerciais:** categoria e subcategoria, endereço, cidade/UF, latitude e longitude (com "Ver no mapa"), telefone, WhatsApp, e-mail, horário de funcionamento, horários especiais, Instagram, Facebook, TikTok e site. Os "Dados cadastrais" (razão social e CNPJ/CPF) ficam aqui, editáveis **só em rascunho**.
+- **03 Conteúdo & galeria:** a galeria (até 8 fotos; "Adicionar foto" → `POST /conta/loja/galeria`; "Remover" → `DELETE /conta/loja/galeria`) e o uso do plano — "2/3 pontos ativos · plano Start" (sem limite: "N pontos ativos · ilimitado"), em vermelho quando cheio — com o atalho "Gerenciar os espaços (pontos)" → D9.
+- **04 Personalização & SEO:** endereço da página (`/loja/<slug>`), cor principal e secundária, título e descrição para o Google (contadores de 70 e 160).
+- **05 Publicação & plano:** status da loja, visibilidade (pública em `/loja/<slug>` ou fora da vitrine), modalidade, plano (nome, selo e limite), pontos ativos, os planos disponíveis, "Ver página pública" (só na vitrine) e "Pré-visualizar página" (também no topo da seção).
+- **Retornos:** "Salvo." / "Salvo. … vai para a revisão da Mostraí…"; "Logo/banner enviado para a revisão da Mostraí…"; erros do servidor na aba (endereço inválido, rede de outro domínio, cor fora de `#RRGGBB`, latitude sem longitude, endereço da página já usado, galeria cheia).
 - **Chega de:** D8 e M7.
-- **Leva para:** D13 (recarrega). Nome, logo ou contato de loja aprovada enfileiram M3 (fila A5).
+- **Leva para:** D13 (recarrega), D9 (atalho da aba 03), D14 ("Pré-visualizar página"), V2 ("Ver página pública"). Nome, logo, banner, telefone, WhatsApp, e-mail ou endereço da página de loja aprovada enfileiram M3 (fila A5).
+
+**D14 · Pré-visualização da página** — página `/anunciante/minha-loja/previa` (Etapa 1).
+- **Onde:** o mesmo `loja.html` + `loja.page.js` de V2, com `data-previa="1"` e `noindex`; os dados vêm de `GET /conta/loja/previa` (só a dona).
+- **Exibe:** o aviso no topo ("Pré-visualização — só você vê esta página", o endereço público, o que está em revisão e "Voltar ao painel") e a página como ficará: o que está em revisão já aplicado e os espaços ainda não publicados marcados. O formulário de contato fica desligado.
+- **Chega de:** D13 ("Pré-visualizar página", nova aba) e E4 (volta do login).
+- **Leva para:** D8 ("Voltar ao painel"); sem sessão, E4 com `?voltar=/anunciante/minha-loja/previa`. Abre também com a loja travada (D8a).
 
 ### 1.4 E-mails (fila `email_outbox`, `src/lojas/emails.js`)
 
@@ -351,7 +366,7 @@ a conta excluída, o lead apagado ou já houve revisão mais nova, o e-mail é
 |---|---|---|---|---|---|
 | **M1** | `loja_candidatura_interna` | caixa da Mostraí (`MOSTRAI_EMAIL_CONTATO`) | `avisarCandidatura` ← `candidatarLoja` ← D2 | "Mostraí — Candidatura nova de loja no Marketplace" | A3 (`#lojas/candidaturas`) |
 | **M2** | `loja_espaco_pendente_interno` | caixa da Mostraí | `avisarEspacoNaFila` ← `criarEspaco`, `atualizarEspaco`, `gravarImagem` (foto de espaço aprovado), `criarFormato`/`atualizarFormato`/`removerFormato` ← D9, D10, D11 | "Mostraí — Espaço para aprovar: <espaço>" (diz se é novo ou mudança crítica, com os campos) | A4 (`#lojas/espacos`) |
-| **M3** | `loja_perfil_pendente_interno` | caixa da Mostraí | `avisarPerfilPendente` ← `atualizarLoja` (nome/telefone/e-mail) e `gravarImagem` (logo em revisão) ← D13 | "Mostraí — Perfil de loja para revisar: <loja>" | A5 (`#lojas/perfis`) |
+| **M3** | `loja_perfil_pendente_interno` | caixa da Mostraí | `avisarPerfilPendente` ← `atualizarLoja` (nome/telefone/WhatsApp/e-mail/endereço da página) e `gravarImagem` (logo ou banner em revisão) ← D13 | "Mostraí — Perfil de loja para revisar: <loja>" | A5 (`#lojas/perfis`) |
 | **M4** | `loja_aprovada` | e-mail da conta dona | `avisarAprovada` ← `aprovarLoja` ← A2a (de A3 ou A2) | "Sua loja foi aprovada — Mostraí" (por taxa) ou "Sua loja foi aprovada — falta o pagamento — Mostraí" (contrato) | D8 (por taxa) ou D8a (contrato) |
 | **M5** | `loja_recusada` | e-mail da conta dona | `avisarRecusada` ← `recusarCandidatura` ← A3r | "Sua candidatura de loja não foi aprovada — Mostraí" (com o motivo; sem botão: "responda este e-mail") | D5 (pela própria página) |
 | **M6** | `loja_espaco_revisado` | e-mail da conta dona | `avisarEspacoRevisado` ← `revisarEspaco` ← A4 / A4m | "Espaço aprovado: <espaço> — Mostraí" ou "Ajuste pedido no espaço <espaço> — Mostraí" | D8 → D9 |
@@ -548,34 +563,36 @@ Gatilho = o que a pessoa (ou o sistema) faz para seguir o caminho.
 
 | Tela | Chega por (origem → gatilho) | Sai para (destino ← gatilho) |
 |---|---|---|
-| **E1** Menu público | qualquer página pública | V1 ← "Marketplace" |
+| **E1** Menu público | qualquer página pública | V1 ← "Marketplace" · D1/D2 ← "Criar loja" |
 | **E2** Menu da conta | qualquer página com a conta logada | D8 ← "Minha loja" · D2/D3/D4/D5 ← "Criar loja" · V1 ← "Marketplace" |
-| **E3** Home | `/` | D1/D2 ← "Criar minha loja" |
-| **E4** Entrar/Criar conta | D1 ← "Criar minha conta"/"Já tenho conta: entrar" | E2 (pelo Painel da conta) |
+| **E3** Home | `/` | D1/D2 ← "Criar loja de DOOH"/"Criar minha loja" |
+| **E4** Entrar/Criar conta | D1 ← "Criar minha conta"/"Já tenho conta: entrar" · D14 ← sem sessão | D2 ← volta com `?voltar=/anunciante/criar-loja` · D14 ← volta à prévia · E2 (pelo Painel da conta, sem `voltar`) |
 | **E5** Excluir conta | perfil da conta | V4 ← loja anonimizada (V2/V3 deixam de existir) |
 | **E6** Contato | D5 ← "fale com a Mostraí" · D8a ← "Falar com a Mostraí sobre o pagamento" | — |
-| **E7** Mapa externo | V3 ← link do mapa | — (fora do site) |
+| **E7** Mapa externo | V3 ← link do mapa · V2 ← "Ver no mapa" (onde fica a loja) | — (fora do site) |
+| **E8** Painel da conta | o Painel da conta (conta sem loja, chave ligada) | D2 ← "Criar loja de DOOH" |
 | **V1** Vitrine | E1 · V2 ← "← Todos os espaços" · V3 ← migalha "Marketplace" · sitemap · A4 ← espaço aprovado · A2f ← pagamento libera a loja | V3 ← card · D1/D2 ← "Crie a sua loja" (V1a) |
-| **V2** Página da loja | V3 ← migalha (nome da loja) · D8 ← "Ver página pública" · A2 ← link `/loja/<slug>` · sitemap | V3 ← card · V1 ← "← Todos os espaços" · V2f · V4 (fora da vitrine) |
+| **V2** Página da loja | V3 ← migalha (nome da loja) · D13 ← "Ver página pública" (aba 05) · A2 ← link `/loja/<slug>` · sitemap | V3 ← card · V1 ← "← Todos os espaços" · V2f · E7 ← "Ver no mapa" · WhatsApp da loja ← "Falar no WhatsApp" (fora) · V4 (fora da vitrine) |
 | **V2f** Pedido geral | V2 | M8 ← pedido enviado |
 | **V3** Página do espaço | V1 ← card · V2 ← card · D9 ← "Ver página" · A8 ← avaliação aprovada · A4 ← espaço aprovado · A2h/A7 ← bloquear (tira) | V1 ← migalha · V2 ← migalha · E7 ← mapa · V3f ← "Tenho interesse"/"Quero este" · V3a ← "Avaliar este espaço" · V4 (fora da vitrine) |
 | **V3f** Tenho interesse | V3 | M8 ← pedido enviado |
 | **V3a** Avaliar | V3 | A8 ← avaliação pendente |
 | **V4** 404 | V2/V3 fora da vitrine · E5 · qualquer rota com a chave desligada | menu do site |
-| **D1** Criar loja sem sessão | E3 · V1a | E4 ← "Criar minha conta"/"entrar" |
-| **D2** Formulário | E2 ← "Criar loja" · E3 · V1a · D6 ← "Criar minha loja" | D3 ← "Enviar candidatura" · M1 |
+| **D1** Criar loja sem sessão | E1 · E3 · V1a | E4 ← "Criar minha conta"/"entrar" (com `?voltar=`) |
+| **D2** Formulário | E1/E2 ← "Criar loja" · E3 · E8 · V1a · D6 ← "Criar minha loja" · E4 ← volta do login/cadastro | D3 ← "Enviar candidatura" · M1 |
 | **D3** Em análise | D2 · E2 · D7 ← "ver a candidatura" | D4/D5 (depois de A3) |
 | **D4** Aprovada | E2/E3 (conta com o papel `loja`) | D8 ← "Abrir minha loja" |
 | **D5** Não aprovada | M5 · E2 · D7 ← "ver a candidatura" | E6 ← "fale com a Mostraí" |
 | **D6** Sem loja | acesso direto a `/anunciante/minha-loja` | D2 ← "Criar minha loja" |
 | **D7** Candidatura (403) | acesso direto a `/anunciante/minha-loja` | D3/D5 ← "ver a candidatura" |
-| **D8** Painel | E2 ← "Minha loja" · D4 ← "Abrir minha loja" · M4 (taxa) · M6 · M7 · M8 · M9 · M10 · A2f ← pagamento | D9 · D10 ← "Novo espaço" · D12 ← "Ver pedidos" · D13 · V2 ← "Ver página pública" |
+| **D8** Painel | E2 ← "Minha loja" · D4 ← "Abrir minha loja" · D14 ← "Voltar ao painel" · M4 (taxa) · M6 · M7 · M8 · M9 · M10 · A2f ← pagamento | D9 · D10 ← "Novo espaço" · D12 ← "Ver pedidos" · D13 |
 | **D8a** Travada | M4 (contrato) · E2 | E6 ← "Falar com a Mostraí sobre o pagamento" · D8 ← A2f |
-| **D9** Espaços | D8 · M6 | D10 ← "Editar" · D11 ← "Formatos" · V3 ← "Ver página" · M2 ← "Enviar para aprovação"/foto nova |
+| **D9** Espaços | D8 · D13 ← "Gerenciar os espaços" (aba 03) · M6 | D10 ← "Editar" · D11 ← "Formatos" · V3 ← "Ver página" · M2 ← "Enviar para aprovação"/foto nova |
 | **D10** Janela do espaço | D9 ← "Novo espaço"/"Editar" | D9 ← "Salvar espaço"/"Cancelar" · M2 ← mudança crítica |
 | **D11** Janela de formatos | D9 ← "Formatos" | D9 ← "Fechar" · M2 ← formato criado/editado/removido |
 | **D12** Pedidos | D8 ← "Ver pedidos" · M8 | e-mail/WhatsApp (fora) |
-| **D13** Perfil | D8 · M7 | M3 ← nome/telefone/e-mail/logo |
+| **D13** Configuração (5 abas) | D8 · M7 | M3 ← nome/logo/banner/telefone/WhatsApp/e-mail/endereço da página · D9 ← "Gerenciar os espaços" · D14 ← "Pré-visualizar página" · V2 ← "Ver página pública" |
+| **D14** Pré-visualização | D13 ← "Pré-visualizar página" · E4 ← volta do login | D8 ← "Voltar ao painel" · E4 ← sem sessão |
 | **M1** | D2 | A3 |
 | **M2** | D9 · D10 · D11 | A4 |
 | **M3** | D13 | A5 |
@@ -622,7 +639,7 @@ Gatilho = o que a pessoa (ou o sistema) faz para seguir o caminho.
 
 ### 2.3 Estrutura de nós e arestas (para o diagrama interativo)
 
-Estrutura completa (60 nós, 106 arestas) para um diagrama interativo. Para cada tela,
+Estrutura completa (62 nós, 116 arestas) para um diagrama interativo. Para cada tela,
 ela permite acender os caminhos de **entrada** (arestas com `para = id`) e os de
 **saída** (arestas com `de = id`).
 
@@ -645,13 +662,14 @@ const RAIAS = [
 ];
 // Nó: { id, raia, tipo: 'pagina'|'aba'|'secao'|'janela'|'formulario'|'estado'|'email'|'menu', nome, rota }
 const NOS = [
-  { id: 'E1', raia: 'ent', tipo: 'menu', nome: 'Menu público → Marketplace', rota: 'layout.js navPublico' },
+  { id: 'E1', raia: 'ent', tipo: 'menu', nome: 'Menu público → Marketplace / Criar loja', rota: 'layout.js navPublico' },
   { id: 'E2', raia: 'ent', tipo: 'menu', nome: 'Menu da conta → Minha loja / Criar loja', rota: 'layout.js navConta' },
-  { id: 'E3', raia: 'ent', tipo: 'pagina', nome: 'Home → Criar minha loja', rota: '/' },
+  { id: 'E3', raia: 'ent', tipo: 'pagina', nome: 'Home → Criar loja de DOOH', rota: '/' },
   { id: 'E4', raia: 'ent', tipo: 'pagina', nome: 'Entrar / Criar conta', rota: '/anunciante/login.html · cadastro.html' },
   { id: 'E5', raia: 'ent', tipo: 'secao', nome: 'Perfil → Excluir minha conta', rota: 'perfil.js' },
   { id: 'E6', raia: 'ent', tipo: 'pagina', nome: 'Contato da Mostraí', rota: '/contato.html' },
   { id: 'E7', raia: 'ent', tipo: 'pagina', nome: 'Mapa externo', rota: 'Google Maps' },
+  { id: 'E8', raia: 'ent', tipo: 'secao', nome: 'Painel da conta → Criar loja de DOOH', rota: '/anunciante/painel.html' },
   { id: 'V1', raia: 'pub', tipo: 'pagina', nome: 'Vitrine', rota: '/marketplace' },
   { id: 'V2', raia: 'pub', tipo: 'pagina', nome: 'Página da loja', rota: '/loja/<slug>' },
   { id: 'V2f', raia: 'pub', tipo: 'formulario', nome: 'Pedido de orçamento (loja)', rota: '/loja/<slug> #formContato' },
@@ -672,7 +690,8 @@ const NOS = [
   { id: 'D10', raia: 'dona', tipo: 'janela', nome: 'Janela do espaço', rota: '#dlgEspaco' },
   { id: 'D11', raia: 'dona', tipo: 'janela', nome: 'Janela de formatos', rota: '#dlgFormatos' },
   { id: 'D12', raia: 'dona', tipo: 'secao', nome: 'Pedidos de orçamento', rota: '/anunciante/minha-loja #tituloContatos' },
-  { id: 'D13', raia: 'dona', tipo: 'secao', nome: 'Perfil da loja', rota: '/anunciante/minha-loja #formLojaPerfil' },
+  { id: 'D13', raia: 'dona', tipo: 'secao', nome: 'Configuração em 5 abas', rota: '/anunciante/minha-loja #secaoConfig' },
+  { id: 'D14', raia: 'dona', tipo: 'pagina', nome: 'Pré-visualização', rota: '/anunciante/minha-loja/previa' },
   { id: 'M1', raia: 'mail', tipo: 'email', nome: 'Candidatura nova (Admin)', rota: 'loja_candidatura_interna' },
   { id: 'M2', raia: 'mail', tipo: 'email', nome: 'Espaço para aprovar (Admin)', rota: 'loja_espaco_pendente_interno' },
   { id: 'M3', raia: 'mail', tipo: 'email', nome: 'Perfil para revisar (Admin)', rota: 'loja_perfil_pendente_interno' },
@@ -708,9 +727,10 @@ const NOS = [
 ];
 // Aresta: [de, para, gatilho]
 const ARESTAS = [
-  ['E1', 'V1', 'Marketplace'], ['E2', 'D8', 'Minha loja'], ['E2', 'D2', 'Criar loja'], ['E2', 'V1', 'Marketplace'],
+  ['E1', 'V1', 'Marketplace'], ['E1', 'D1', 'Criar loja (sem sessão)'], ['E1', 'D2', 'Criar loja (com sessão)'], ['E2', 'D8', 'Minha loja'], ['E2', 'D2', 'Criar loja'], ['E2', 'V1', 'Marketplace'],
   ['E3', 'D1', 'Criar minha loja (sem sessão)'], ['E3', 'D2', 'Criar minha loja (com sessão)'],
-  ['E4', 'E2', 'volta pelo menu'], ['E5', 'V4', 'loja anonimizada'],
+  ['E4', 'E2', 'volta pelo menu'], ['E4', 'D2', 'volta ao formulário (?voltar=)'], ['E4', 'D14', 'volta à prévia'],
+  ['E8', 'D2', 'Criar loja de DOOH'], ['E5', 'V4', 'loja anonimizada'],
   ['V1', 'V3', 'card'], ['V1', 'D2', 'Crie a sua loja (vitrine vazia)'],
   ['V2', 'V3', 'card'], ['V2', 'V1', '← Todos os espaços'], ['V2', 'V2f', 'Peça um orçamento'], ['V2', 'V4', 'fora da vitrine'],
   ['V3', 'V1', 'migalha'], ['V3', 'V2', 'migalha (nome da loja)'], ['V3', 'E7', 'mapa'],
@@ -719,11 +739,12 @@ const ARESTAS = [
   ['D1', 'E4', 'Criar minha conta / entrar'], ['D2', 'D3', 'Enviar candidatura'], ['D2', 'M1', 'candidatura na fila'],
   ['D3', 'D4', 'aprovada'], ['D3', 'D5', 'recusada'], ['D4', 'D8', 'Abrir minha loja'], ['D5', 'E6', 'fale com a Mostraí'],
   ['D6', 'D2', 'Criar minha loja'], ['D7', 'D3', 'ver a candidatura'], ['D7', 'D5', 'ver a candidatura'],
-  ['D8', 'D9', 'espaços'], ['D8', 'D10', 'Novo espaço'], ['D8', 'D12', 'Ver pedidos'], ['D8', 'D13', 'perfil'],
-  ['D8', 'V2', 'Ver página pública'], ['D8a', 'E6', 'Falar com a Mostraí sobre o pagamento'],
+  ['D8', 'D9', 'espaços'], ['D8', 'D10', 'Novo espaço'], ['D8', 'D12', 'Ver pedidos'], ['D8', 'D13', 'configuração'],
+  ['D13', 'V2', 'Ver página pública'], ['V2', 'E7', 'Ver no mapa'], ['D8a', 'E6', 'Falar com a Mostraí sobre o pagamento'],
   ['D9', 'D10', 'Editar'], ['D9', 'D11', 'Formatos'], ['D9', 'V3', 'Ver página'], ['D9', 'M2', 'Enviar para aprovação / foto nova'],
   ['D10', 'D9', 'Salvar espaço'], ['D10', 'M2', 'mudança crítica'], ['D11', 'D9', 'Fechar'], ['D11', 'M2', 'formato mudou'],
-  ['D13', 'M3', 'nome, logo ou contato'],
+  ['D13', 'M3', 'nome, logo, banner, contato ou endereço'], ['D13', 'D9', 'Gerenciar os espaços'], ['D13', 'D14', 'Pré-visualizar página'],
+  ['D14', 'D8', 'Voltar ao painel'], ['D14', 'E4', 'sem sessão: entrar e voltar'],
   ['M1', 'A3', 'link da fila'], ['M2', 'A4', 'link da fila'], ['M3', 'A5', 'link da fila'],
   ['M4', 'D8', 'por taxa: abrir o painel'], ['M4', 'D8a', 'contrato: falta o pagamento'], ['M5', 'D5', 'motivo da recusa'],
   ['M6', 'D9', 'abrir o painel'], ['M7', 'D13', 'abrir o painel'], ['M8', 'D12', 'Ver o pedido no painel'],
@@ -767,6 +788,7 @@ flowchart LR
     E5["Excluir conta"]
     E6["Contato"]
     E7["Mapa externo"]
+    E8["Painel da conta"]
   end
   subgraph pub["Visitante"]
     V1["/marketplace"]
@@ -791,7 +813,8 @@ flowchart LR
     D10(["Janela do espaço"])
     D11(["Janela de formatos"])
     D12["Pedidos"]
-    D13["Perfil"]
+    D13["Configuração (5 abas)"]
+    D14["Pré-visualização"]
   end
   subgraph mail["E-mails"]
     M1>"Candidatura nova"]
@@ -830,12 +853,17 @@ flowchart LR
     A8["Avaliações"]
   end
   E1-->V1
+  E1-->D1
+  E1-->D2
   E2-->D8
   E2-->D2
   E2-->V1
   E3-->D1
   E3-->D2
   E4-->E2
+  E4-->D2
+  E4-->D14
+  E8-->D2
   E5-->V4
   V1-->V3
   V1-->D2
@@ -866,7 +894,8 @@ flowchart LR
   D8-->D10
   D8-->D12
   D8-->D13
-  D8-->V2
+  D13-->V2
+  V2-->E7
   D8a-->E6
   D9-->D10
   D9-->D11
@@ -877,6 +906,10 @@ flowchart LR
   D11-->D9
   D11-->M2
   D13-->M3
+  D13-->D9
+  D13-->D14
+  D14-->D8
+  D14-->E4
   M1-->A3
   M2-->A4
   M3-->A5
@@ -951,9 +984,9 @@ quem responde é o 404 do site: página para quem pediu página, JSON para a API
 |---|---|---|
 | `/marketplace` (e `/marketplace/...`) | a página `/marketplace` e toda a API pública: `/marketplace/api/espacos`, `/marketplace/api/filtros`, `/marketplace/api/lojas/<slug>`, `/marketplace/api/lojas/<slug>/espacos/<espaço>`, `POST …/contato`, `POST …/avaliacoes` | V1, V2f, V3f, V3a (os envios) |
 | `/loja` (e `/loja/...`) | `/loja/<slug>` e `/loja/<slug>/<espaço>` | V2, V3 |
-| `/anunciante/minha-loja` | o painel da dona | D6, D7, D8, D8a, D9–D13 |
+| `/anunciante/minha-loja` (e `/anunciante/minha-loja/previa`) | o painel da dona e a pré-visualização | D6, D7, D8, D8a, D9–D14 |
 | `/anunciante/criar-loja` | a página da candidatura | D1–D5 |
-| `/conta/loja` (e `/conta/loja/...`) | a API da dona e da candidatura: `/conta/loja`, `/conta/loja/candidatura`, `/conta/loja/logo`, `/conta/loja/espacos…`, `/conta/loja/formatos…`, `/conta/loja/contatos…` | as leituras e os envios de D2 e D8–D13 |
+| `/conta/loja` (e `/conta/loja/...`) | a API da dona e da candidatura: `/conta/loja`, `/conta/loja/candidatura`, `/conta/loja/logo`, `/conta/loja/banner`, `/conta/loja/galeria`, `/conta/loja/previa`, `/conta/loja/espacos…`, `/conta/loja/formatos…`, `/conta/loja/contatos…` | as leituras e os envios de D2 e D8–D14 |
 | `/admin/lojas` (e `/admin/lojas/...`) | toda a API do Admin: lista, ficha, planos, contas, espaços, pendentes, perfis, candidaturas, avaliações, filas, status, condições, logo, assinaturas, pagamentos, moderação | A1–A8 e as janelas (A1m, A2a–A2i, A3r, A4m, A5m, A6m) |
 
 Também caem o `/sitemap.xml` com as lojas, que volta a servir o `public/sitemap.xml`

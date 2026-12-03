@@ -12,10 +12,26 @@
   const msg = $('msg');
   const selEspaco = $('espaco');
 
+  const previa = document.body.dataset.previa === '1';
+  const linhas = (t) => esc(t).replace(/\n/g, '<br>');
+
+  // Identidade completa da loja (Etapa 1 de refinamento, migration 128):
+  // banner, logo, nome, selo do plano, categoria, onde fica (rota no mapa),
+  // horários, redes, galeria e o botão direto de WhatsApp.
   function desenharLoja(l) {
     V.aplicarCor(l.cor_primaria);
+    if (/^#[0-9a-fA-F]{6}$/.test(l.cor_secundaria || '')) {
+      document.documentElement.style.setProperty('--loja-cor-2', l.cor_secundaria);
+    }
     $('lojaNome').textContent = l.nome;
-    $('lojaCidade').textContent = [l.cidade, l.uf].filter(Boolean).join('/') || 'Marketplace';
+    if (l.banner_url) {
+      $('lojaBanner').innerHTML = `<img src="${esc(l.banner_url)}" alt="">`;
+      $('lojaBanner').hidden = false;
+    }
+    const categoria = [l.categoria, l.subcategoria].filter(Boolean).join(' · ');
+    $('lojaCidade').textContent =
+      [categoria, [l.cidade, l.uf].filter(Boolean).join('/')].filter(Boolean).join(' — ') || 'Marketplace';
+    $('lojaSelos').innerHTML = V.seloDoPlano(l.selo);
     $('lojaDescricao').textContent = l.descricao || '';
     $('lojaLogo').innerHTML = l.logo_url
       ? `<img src="${esc(l.logo_url)}" alt="">`
@@ -27,24 +43,89 @@
     ]
       .filter(Boolean)
       .join(' · ');
+    const wa = V.linkWhatsapp(
+      l.whatsapp || l.telefone,
+      `Olá! Vi a ${l.nome} no Marketplace da Mostraí e quero um orçamento.`,
+    );
+    if (wa) {
+      $('btnWhatsapp').href = wa;
+      $('btnWhatsapp').hidden = false;
+    }
+
+    // Onde fica, horários e redes.
+    const temEndereco = Boolean(l.endereco || l.cidade || l.latitude !== null);
+    $('lojaEndereco').textContent = [l.endereco, [l.cidade, l.uf].filter(Boolean).join('/')].filter(Boolean).join(', ');
+    $('lojaMapa').innerHTML = V.linkDoMapa({ ...l, bairro: null });
+    $('blocoEndereco').hidden = !temEndereco;
+    $('lojaHorario').innerHTML = l.horario_funcionamento ? linhas(l.horario_funcionamento) : '';
+    $('lojaHorariosEspeciais').innerHTML = l.horarios_especiais ? linhas(l.horarios_especiais) : '';
+    $('blocoHorarios').hidden = !(l.horario_funcionamento || l.horarios_especiais);
+    const redes = [
+      ['instagram_url', 'Instagram'],
+      ['facebook_url', 'Facebook'],
+      ['tiktok_url', 'TikTok'],
+      ['site_url', 'Site oficial'],
+    ].filter(([c]) => /^https?:\/\//i.test(l[c] || ''));
+    $('lojaRedes').innerHTML = redes
+      .map(([c, rotulo]) => `<li><a href="${esc(l[c])}" target="_blank" rel="noopener nofollow">${rotulo}</a></li>`)
+      .join('');
+    $('blocoRedes').hidden = !redes.length;
+    $('secaoInfo').hidden = $('blocoEndereco').hidden && $('blocoHorarios').hidden && $('blocoRedes').hidden;
+
+    const galeria = Array.isArray(l.galeria_urls) ? l.galeria_urls : [];
+    $('lojaGaleria').innerHTML = galeria
+      .map((u) => `<figure><img src="${esc(u)}" alt="Foto de ${esc(l.nome)}" loading="lazy"></figure>`)
+      .join('');
+    $('secaoGaleria').hidden = !galeria.length;
+
     V.ligarCompartilhar($('btnCompartilhar'), {
       titulo: l.nome,
       texto: `${l.nome} no Marketplace da Mostraí`,
+      url: previa ? `${window.location.origin}/loja/${encodeURIComponent(l.slug)}` : window.location.href,
       msg: $('msgCompartilhar'),
     });
-    V.ligarCopiar($('btnCopiarLink'), { msg: $('msgCompartilhar') });
+    V.ligarCopiar($('btnCopiarLink'), {
+      url: previa ? `${window.location.origin}/loja/${encodeURIComponent(l.slug)}` : window.location.href,
+      msg: $('msgCompartilhar'),
+    });
     const espacos = l.espacos || [];
     $('espacos').innerHTML = espacos.length
-      ? espacos.map((e) => V.cartao(e)).join('')
+      ? espacos
+          .map((e) =>
+            previa && e.status_espaco && e.status_espaco !== 'publicado'
+              ? V.cartao(e).replace('<h4>', '<p class="badge badge-pendente u-m-0">Ainda não publicado</p><h4>')
+              : V.cartao(e),
+          )
+          .join('')
       : '<p class="empty-state">Esta loja ainda não publicou espaços. Mande uma mensagem pelo formulário abaixo.</p>';
     selEspaco.insertAdjacentHTML(
       'beforeend',
       espacos.map((e) => `<option value="${esc(e.slug)}">${esc(e.nome)}</option>`).join(''),
     );
+    if (previa) {
+      document.title = `Pré-visualização · ${l.nome}`;
+      const revisao = (l.em_revisao || []).length
+        ? ' Inclui o que está em revisão pela Mostraí (nome, contato, logo, banner ou endereço): na vitrine, só depois da aprovação.'
+        : '';
+      $('avisoPrevia').innerHTML =
+        `<b>Pré-visualização</b> — só você vê esta página. Endereço público: <code>/loja/${esc(l.slug)}</code>.${revisao} <a href="/anunciante/minha-loja">Voltar ao painel</a>`;
+      $('avisoPrevia').hidden = false;
+      // Na prévia o pedido de orçamento não é enviado.
+      for (const el of form.querySelectorAll('input, select, textarea, button')) el.disabled = true;
+    }
   }
 
-  fetch(`${API_BASE_URL}/marketplace/api/lojas/${encodeURIComponent(slug)}`)
+  fetch(
+    previa ? `${API_BASE_URL}/conta/loja/previa` : `${API_BASE_URL}/marketplace/api/lojas/${encodeURIComponent(slug)}`,
+    {
+      credentials: previa ? 'include' : 'same-origin',
+    },
+  )
     .then((r) => {
+      if (r.status === 401 && previa) {
+        window.location.href = '/anunciante/login.html?voltar=%2Fanunciante%2Fminha-loja%2Fprevia';
+        throw new Error('sem sessão');
+      }
       if (!r.ok) throw new Error(`resposta ${r.status}`);
       return r.json();
     })

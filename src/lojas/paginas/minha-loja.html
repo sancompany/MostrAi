@@ -30,6 +30,163 @@
 
     <section class="dashboard-content">
       <div class="wrap painel-wrap minha-loja-grid">
+        <section class="dashboard-section loja-config" aria-labelledby="tituloConfig" id="secaoConfig">
+          <div class="section-heading compact-heading">
+            <div>
+              <p class="section-eyebrow">Configuração da loja</p>
+              <h2 id="tituloConfig">Sua loja em 5 passos</h2>
+            </div>
+            <a class="btn ghost mini" id="linkPrevia" href="/anunciante/minha-loja/previa" target="_blank" rel="noopener">Pré-visualizar página</a>
+          </div>
+          <div class="loja-abas" role="tablist" aria-label="Configuração da loja">
+            <button type="button" role="tab" id="tab-identidade" aria-controls="aba-identidade" aria-selected="true" data-aba="identidade"><span>01</span> Identidade</button>
+            <button type="button" role="tab" id="tab-comercial" aria-controls="aba-comercial" aria-selected="false" tabindex="-1" data-aba="comercial"><span>02</span> Informações comerciais</button>
+            <button type="button" role="tab" id="tab-conteudo" aria-controls="aba-conteudo" aria-selected="false" tabindex="-1" data-aba="conteudo"><span>03</span> Conteúdo &amp; galeria</button>
+            <button type="button" role="tab" id="tab-seo" aria-controls="aba-seo" aria-selected="false" tabindex="-1" data-aba="seo"><span>04</span> Personalização &amp; SEO</button>
+            <button type="button" role="tab" id="tab-publicacao" aria-controls="aba-publicacao" aria-selected="false" tabindex="-1" data-aba="publicacao"><span>05</span> Publicação &amp; plano</button>
+          </div>
+          <div class="loja-perfil-revisao" id="avisoPerfilRevisao" role="status" hidden></div>
+
+          <div class="loja-aba" role="tabpanel" id="aba-identidade" aria-labelledby="tab-identidade">
+            <form class="card u-m-0 u-mw-livre form-loja" data-aba-form="identidade" novalidate>
+              <div class="loja-imagens-editor">
+                <div class="loja-logo-editor">
+                  <div class="loja-logo" id="logoAtual" aria-hidden="true"></div>
+                  <div>
+                    <button type="button" class="btn ghost mini" data-escolher="arqLogo">Trocar logo</button>
+                    <input type="file" id="arqLogo" accept="image/jpeg,image/png,image/webp" hidden>
+                    <p class="u-dim u-fs-78 u-m-0">Logo quadrada · JPG, PNG ou WebP, até 5 MB.</p>
+                  </div>
+                </div>
+                <div class="loja-banner-editor">
+                  <div class="loja-banner-previa" id="bannerAtual" aria-hidden="true"></div>
+                  <button type="button" class="btn ghost mini" data-escolher="arqBanner">Trocar banner</button>
+                  <input type="file" id="arqBanner" accept="image/jpeg,image/png,image/webp" hidden>
+                  <p class="u-dim u-fs-78 u-m-0">Capa horizontal (ex.: 1600 × 500) · até 5 MB.</p>
+                </div>
+              </div>
+              <p class="u-dim u-fs-78">As imagens são regravadas antes de publicar: sem localização (GPS) nem dados do aparelho, no tamanho da página.</p>
+              <div><label for="pNome">Nome fantasia</label><input id="pNome" name="nome" maxlength="80" required></div>
+              <div>
+                <label for="pDescricao">Descrição institucional</label>
+                <textarea id="pDescricao" name="descricao" rows="5" maxlength="2000" placeholder="O que a loja oferece, onde atua, diferenciais."></textarea>
+              </div>
+              <button class="btn primary" type="submit">Salvar identidade</button>
+              <p class="form-msg" data-msg role="status" aria-live="polite"></p>
+            </form>
+          </div>
+
+          <div class="loja-aba" role="tabpanel" id="aba-comercial" aria-labelledby="tab-comercial" hidden>
+            <form class="card u-m-0 u-mw-livre form-loja" data-aba-form="comercial" novalidate>
+              <div class="field-row">
+                <div class="u-col"><label for="pCategoria">Categoria</label><input id="pCategoria" name="categoria" maxlength="60" list="sugestoesCategoria" placeholder="Ex.: Mídia exterior"></div>
+                <div class="u-col"><label for="pSubcategoria">Subcategoria</label><input id="pSubcategoria" name="subcategoria" maxlength="60" placeholder="Ex.: Painéis de LED"></div>
+              </div>
+              <datalist id="sugestoesCategoria">
+                <option value="Mídia exterior (DOOH)"><option value="Mídia indoor"><option value="Painéis de LED"><option value="Outdoor e empena"><option value="Totens e telas"><option value="Agência de publicidade">
+              </datalist>
+              <div class="field-row">
+                <div class="u-col-2"><label for="pEndereco">Endereço</label><input id="pEndereco" name="endereco" maxlength="200" placeholder="Rua, número, bairro"></div>
+              </div>
+              <div class="field-row">
+                <div class="u-col-2"><label for="pCidade">Cidade</label><input id="pCidade" name="cidade" maxlength="80"></div>
+                <div class="u-col"><label for="pUf">UF</label><input id="pUf" name="uf" maxlength="2"></div>
+              </div>
+              <div class="field-row">
+                <div class="u-col"><label for="pLat">Latitude <span class="u-fw-400">*opcional</span></label><input id="pLat" name="latitude" inputmode="decimal" placeholder="-21.6033"></div>
+                <div class="u-col"><label for="pLng">Longitude <span class="u-fw-400">*opcional</span></label><input id="pLng" name="longitude" inputmode="decimal" placeholder="-48.3658"></div>
+              </div>
+              <p class="u-dim u-fs-78 u-m-0" id="linkMapaLoja"></p>
+              <div class="field-row">
+                <div class="u-col"><label for="pTelefone">Telefone</label><input id="pTelefone" name="telefone" type="tel" maxlength="20"></div>
+                <div class="u-col"><label for="pWhatsapp">WhatsApp direto</label><input id="pWhatsapp" name="whatsapp" type="tel" maxlength="20" placeholder="(16) 99999-9999"></div>
+                <div class="u-col"><label for="pEmail">E-mail de contato</label><input id="pEmail" name="email" type="email" maxlength="200"></div>
+              </div>
+              <div>
+                <label for="pHorario">Horário de funcionamento</label>
+                <textarea id="pHorario" name="horario_funcionamento" rows="3" maxlength="300" placeholder="Seg a sex, 8h às 18h&#10;Sáb, 8h às 12h"></textarea>
+              </div>
+              <div>
+                <label for="pEspeciais">Horários especiais e feriados <span class="u-fw-400">*opcional</span></label>
+                <textarea id="pEspeciais" name="horarios_especiais" rows="2" maxlength="500" placeholder="Ex.: fechado nos feriados nacionais"></textarea>
+              </div>
+              <div class="field-row">
+                <div class="u-col"><label for="pInstagram">Instagram</label><input id="pInstagram" name="instagram_url" maxlength="300" placeholder="@sualoja ou link"></div>
+                <div class="u-col"><label for="pFacebook">Facebook</label><input id="pFacebook" name="facebook_url" maxlength="300" placeholder="facebook.com/sualoja"></div>
+              </div>
+              <div class="field-row">
+                <div class="u-col"><label for="pTiktok">TikTok</label><input id="pTiktok" name="tiktok_url" maxlength="300" placeholder="@sualoja ou link"></div>
+                <div class="u-col"><label for="pSite">Site oficial</label><input id="pSite" name="site_url" maxlength="300" placeholder="www.sualoja.com.br"></div>
+              </div>
+              <button class="btn primary" type="submit">Salvar informações comerciais</button>
+              <p class="form-msg" data-msg role="status" aria-live="polite"></p>
+            </form>
+          </div>
+
+          <div class="loja-aba" role="tabpanel" id="aba-conteudo" aria-labelledby="tab-conteudo" hidden>
+            <div class="card u-m-0 u-mw-livre">
+              <p class="loja-uso-plano" id="usoPlano"></p>
+              <p class="u-m-0"><a class="btn ghost mini" href="#tituloEspacos">Gerenciar os espaços (pontos)</a></p>
+              <h3 class="loja-subtitulo-painel">Galeria da empresa</h3>
+              <p class="u-dim u-fs-78">Fotos da estrutura, da equipe e de trabalhos já feitos: até 8, sem localização nem dados do aparelho.</p>
+              <div class="loja-galeria loja-galeria-painel" id="galeriaPainel"></div>
+              <button type="button" class="btn ghost mini" data-escolher="arqGaleria" id="btnAddGaleria">Adicionar foto</button>
+              <input type="file" id="arqGaleria" accept="image/jpeg,image/png,image/webp" hidden>
+              <p class="form-msg" id="msgGaleria" role="status" aria-live="polite"></p>
+            </div>
+          </div>
+
+          <div class="loja-aba" role="tabpanel" id="aba-seo" aria-labelledby="tab-seo" hidden>
+            <form class="card u-m-0 u-mw-livre form-loja" data-aba-form="seo" novalidate>
+              <div>
+                <label for="pSlug">Endereço da página</label>
+                <div class="campo-prefixo"><span>mostrai.sancocore.com.br/loja/</span><input id="pSlug" name="slug" maxlength="40" pattern="[a-z0-9-]+"></div>
+                <p class="u-dim u-fs-78 u-m-0">Na loja já aprovada, trocar o endereço passa pela revisão da Mostraí (o link antigo deixa de funcionar).</p>
+              </div>
+              <div class="field-row">
+                <div class="u-col"><label for="pCor">Cor principal</label><input id="pCor" name="cor_primaria" type="color" value="#ff7a1a"></div>
+                <div class="u-col"><label for="pCor2">Cor secundária</label><input id="pCor2" name="cor_secundaria" type="color" value="#1a0f00"></div>
+              </div>
+              <div>
+                <label for="pSeoTitulo">Título para o Google e o WhatsApp <span class="u-fw-400" data-conta="pSeoTitulo">0/70</span></label>
+                <input id="pSeoTitulo" name="seo_titulo" maxlength="70" placeholder="Ex.: Painéis de LED no centro de Matão">
+              </div>
+              <div>
+                <label for="pSeoDescricao">Descrição para o Google e o WhatsApp <span class="u-fw-400" data-conta="pSeoDescricao">0/160</span></label>
+                <textarea id="pSeoDescricao" name="seo_descricao" rows="2" maxlength="160"></textarea>
+              </div>
+              <p class="u-dim u-fs-78 u-m-0">Vazios, a página usa o nome, a cidade e a descrição da loja.</p>
+              <button class="btn primary" type="submit">Salvar personalização</button>
+              <p class="form-msg" data-msg role="status" aria-live="polite"></p>
+            </form>
+          </div>
+
+          <div class="loja-aba" role="tabpanel" id="aba-publicacao" aria-labelledby="tab-publicacao" hidden>
+            <div class="card u-m-0 u-mw-livre">
+              <dl class="loja-contrato" id="resumoPublicacao"></dl>
+              <div class="espaco-acoes">
+                <a class="btn primary mini" href="/anunciante/minha-loja/previa" target="_blank" rel="noopener">Pré-visualizar a página</a>
+                <a class="btn ghost mini" id="linkPublico" href="#" target="_blank" rel="noopener" hidden>Ver página pública</a>
+              </div>
+              <h3 class="loja-subtitulo-painel">Planos da Mostraí</h3>
+              <div class="loja-planos" id="planosDisponiveis"></div>
+              <p class="u-dim u-fs-78 u-m-0">Para mudar de plano, fale com a Mostraí pelo <a href="/contato.html">contato</a>.</p>
+            </div>
+            <form class="card u-m-0 u-mw-livre form-loja" data-aba-form="cadastro" novalidate>
+              <fieldset class="loja-cadastro" id="blocoCadastro">
+                <legend>Dados cadastrais</legend>
+                <div class="field-row">
+                  <div class="u-col"><label for="pRazao">Razão social <span class="u-fw-400">*opcional para CPF</span></label><input id="pRazao" name="razao_social" maxlength="120"></div>
+                  <div class="u-col"><label for="pDocumento">CNPJ ou CPF</label><input id="pDocumento" name="documento" inputmode="numeric" maxlength="18"></div>
+                </div>
+                <p class="u-dim u-fs-78 u-m-0" id="avisoCadastro"></p>
+              </fieldset>
+              <button class="btn ghost" type="submit" id="btnSalvarCadastro">Salvar dados cadastrais</button>
+              <p class="form-msg" data-msg role="status" aria-live="polite"></p>
+            </form>
+          </div>
+        </section>
+
         <section class="dashboard-section" aria-labelledby="tituloEspacos">
           <div class="section-heading compact-heading">
             <div>
@@ -54,52 +211,6 @@
           <div id="listaContatos"><p class="empty-state">Carregando...</p></div>
         </section>
 
-        <section class="dashboard-section" aria-labelledby="tituloPerfil">
-          <div class="section-heading compact-heading">
-            <div>
-              <p class="section-eyebrow">Perfil</p>
-              <h2 id="tituloPerfil">Como a loja aparece</h2>
-            </div>
-            <a class="btn ghost mini" id="linkPublico" href="#" target="_blank" rel="noopener" hidden>Ver página pública</a>
-          </div>
-          <form class="card u-m-0 u-mw-livre" id="formLojaPerfil" novalidate>
-            <div class="loja-logo-editor">
-              <div class="loja-logo" id="logoAtual" aria-hidden="true"></div>
-              <div>
-                <button type="button" class="btn ghost mini" data-escolher="arqLogo">Trocar logo</button>
-                <input type="file" id="arqLogo" accept="image/jpeg,image/png,image/webp" hidden>
-                <p class="u-dim u-fs-78 u-m-0">JPG, PNG ou WebP, até 5 MB.</p>
-              </div>
-            </div>
-            <div class="field-row">
-              <div class="u-col"><label for="pNome">Nome da loja</label><input id="pNome" name="nome" maxlength="80" required></div>
-              <div class="u-col"><label for="pCor">Cor da marca</label><input id="pCor" name="cor_primaria" type="color" value="#ff7a1a"></div>
-            </div>
-            <div>
-              <label for="pDescricao">Descrição</label>
-              <textarea id="pDescricao" name="descricao" rows="4" maxlength="2000" placeholder="O que a loja oferece, onde atua, diferenciais."></textarea>
-            </div>
-            <div class="field-row">
-              <div class="u-col"><label for="pEmail">E-mail de contato</label><input id="pEmail" name="email" type="email" maxlength="200"></div>
-              <div class="u-col"><label for="pTelefone">Telefone</label><input id="pTelefone" name="telefone" type="tel" maxlength="20"></div>
-            </div>
-            <div class="field-row">
-              <div class="u-col-2"><label for="pCidade">Cidade</label><input id="pCidade" name="cidade" maxlength="80"></div>
-              <div class="u-col"><label for="pUf">UF</label><input id="pUf" name="uf" maxlength="2"></div>
-            </div>
-            <fieldset class="loja-cadastro" id="blocoCadastro">
-              <legend>Dados cadastrais</legend>
-              <div class="field-row">
-                <div class="u-col"><label for="pRazao">Razão social</label><input id="pRazao" name="razao_social" maxlength="120"></div>
-                <div class="u-col"><label for="pDocumento">CNPJ ou CPF</label><input id="pDocumento" name="documento" inputmode="numeric" maxlength="18"></div>
-              </div>
-              <p class="u-dim u-fs-78 u-m-0" id="avisoCadastro"></p>
-            </fieldset>
-            <div class="loja-perfil-revisao" id="avisoPerfilRevisao" role="status" hidden></div>
-            <button class="btn primary" type="submit">Salvar perfil</button>
-            <p class="form-msg" id="msgLojaPerfil" role="status" aria-live="polite"></p>
-          </form>
-        </section>
       </div>
     </section>
   </main>
